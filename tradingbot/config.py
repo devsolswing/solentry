@@ -15,10 +15,7 @@
 
 from __future__ import annotations
 
-import math
 import os
-
-from .solana import ATA_RENT_FALLBACK_LAMPORTS
 
 
 def load_dotenv(path: str = ".env") -> None:
@@ -55,22 +52,6 @@ def _parse_devnet_trench_mints(env: dict) -> list[str]:
     if raw is None:
         return list(DEVNET_TRENCH_MINTS_DEFAULT)
     return [m.strip() for m in str(raw).split(",") if m.strip()]
-
-
-def _env_float(raw, default: float, minimum: float | None = None) -> float:
-    """A float env value that falls back to `default` when missing,
-    unparseable, non-finite, or below `minimum` — a bad Railway
-    var must never crash the app at startup (the quick-buy
-    defaults are the fail-safe)."""
-    try:
-        value = float(raw)
-    except (TypeError, ValueError):
-        return default
-    if not math.isfinite(value):
-        return default
-    if minimum is not None and value < minimum:
-        return default
-    return value
 
 
 class Config:
@@ -215,25 +196,6 @@ class Config:
         self.user_buy_reserve_large_sol: float = float(env.get(
             "USER_BUY_RESERVE_LARGE_SOL", "0.012"))
 
-        # Trenches quick buy (buy-flow batch 6, James 2026-11-27
-        # ~07:32-07:41, cap settled ~08:45): one-tap Buy 1 / Buy 2
-        # buttons on each Trenches badge, both amounts settable by
-        # the user in the buy popup. Defaults 0.02 / 0.05 SOL worth
-        # of the coin. Priority fee if needed to enter or exit fast,
-        # CAPPED at 0.001 SOL max per trade — the cap is a per-trade
-        # SOL budget, not a per-compute-unit price: the executor
-        # converts it to a unit price against the 200,000-unit
-        # default budget (0.001 SOL / 200,000 CU = 5,000
-        # micro-lamports per CU), so a spiking fee market can never
-        # push one quick trade past 0.001 SOL in priority fees.
-        self.quick_buy1_sol: float = _env_float(
-            env.get("QUICK_BUY1_SOL"), 0.02, minimum=0.001)
-        self.quick_buy2_sol: float = _env_float(
-            env.get("QUICK_BUY2_SOL"), 0.05, minimum=0.001)
-        self.quick_trade_priority_fee_max_sol: float = _env_float(
-            env.get("QUICK_TRADE_PRIORITY_FEE_MAX_SOL"), 0.001,
-            minimum=0.000001)
-
         # Pending-trade horizon: a sent signature with no receipt
         # after this long is finally marked failed (seconds).
         self.pending_trade_horizon_seconds: float = float(env.get(
@@ -319,64 +281,6 @@ class Config:
         if usd < self.user_buy_reserve_threshold_usd:
             return self.user_buy_reserve_small_sol
         return self.user_buy_reserve_large_sol
-
-    def quick_buy_reserve_sol(self, amount_usd) -> float:
-        """The SOL a Trenches quick buy must leave behind: the
-        buy-size tier for its USD size PLUS the priority-fee cap
-        (0.001 SOL). The fee comes on top of the buy, so the
-        reserve the executor enforces already contains it — the
-        wallet keeps the tier reserve intact after the fee is
-        paid. A 0.02 SOL buy is the small tier (0.0012), so a
-        quick buy leaves 0.0022 SOL behind before ATA rent."""
-        return (self.user_buy_gas_reserve_sol(amount_usd)
-                + self.quick_trade_priority_fee_max_sol)
-
-    def pct_buy_amounts_sol(self, wallet_sol, sol_price_usd,
-                            include_ata_rent=False) -> dict:
-        """The SOL each quick-buy % button buys: {25: sol|None,
-        50: ..., 75: ..., 100: ...} (buy-flow batch 4). Each button
-        buys that % of the SOL in the wallet but ALWAYS leaves the
-        gas reserve behind — 100% is the wallet minus the reserve,
-        never the whole wallet. The reserve is the buy-size tier
-        for the button's own USD size at the live SOL price (no
-        live price fails safe to the large tier, exactly like
-        user_buy_gas_reserve_sol), PLUS the token-account rent
-        when include_ata_rent — the executor charges that rent on
-        a first buy of a coin with no token account yet, so a
-        button that forgot it would be refused at the edge (the
-        executor's own comment: without the rent, a buy at the
-        edge fails for insufficient funds). The tier is picked
-        from the button's raw % amount before capping: capping can
-        only shrink the buy, so the tier it picks is never smaller
-        than the capped amount needs. Amounts are floored to 6
-        decimals — never rounded up past the cap. None = the wallet
-        cannot cover the reserve at all, so the button is
-        disabled; a missing/unreadable wallet balance (None)
-        disables every button. This is the ONE source of truth for
-        the button math — the templates and the route never
-        re-implement the tier; the server-side reserve refusal in
-        the executors stays as the backstop."""
-        pcts = (25, 50, 75, 100)
-        if wallet_sol is None:
-            return {pct: None for pct in pcts}
-        try:
-            wallet = float(wallet_sol)
-        except (TypeError, ValueError):
-            return {pct: None for pct in pcts}
-        if wallet <= 0:
-            return {pct: None for pct in pcts}
-        rent_sol = (ATA_RENT_FALLBACK_LAMPORTS / 1_000_000_000
-                    if include_ata_rent else 0.0)
-        out = {}
-        for pct in pcts:
-            raw = wallet * pct / 100.0
-            usd = (raw * sol_price_usd
-                   if sol_price_usd else None)
-            reserve = self.user_buy_gas_reserve_sol(usd) + rent_sol
-            amount = min(raw, wallet - reserve)
-            amount = math.floor(amount * 1_000_000) / 1_000_000
-            out[pct] = amount if amount > 0 else None
-        return out
 
     def require_secrets(self) -> None:
         """Fail fast at startup when required secrets are missing."""

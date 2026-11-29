@@ -16,8 +16,14 @@ select. A plain rug warning sits near the Buy button instead.
   overlay keep their pickers.
 - The sell forms in the same popup are untouched (their bot pickers
   stay, real mode only) — this batch is about the BUY form.
-- SL/TP stay exactly as batch 3 built them: optional checkboxes,
-  unchecked by default, nothing required on a manual trade.
+- SL/TP (batch 3) and the % buttons (batch 4) and the Trenches
+  quick buy (batch 6) were REMOVED 2026-11-29 on James's order
+  ("remove batch 3 and 4, I don't like it" + "also remove batch
+  6"): the buy forms carry no stop loss / take profit checkboxes
+  any more, nothing is stored in user_exits, and the loop enforces
+  no User exits. This file's SL/TP assertions were updated to
+  assert their absence; the "User buy — no bot watching this
+  coin." result line that batch 3 added is gone with it.
 - No route change was needed: batch 1 already made a buy with no
   bot_id a User buy (`request.form.get("bot_id") or ""` -> blank
   -> (None, None)), and the homepage popup now submits no bot_id
@@ -139,7 +145,8 @@ def _buy_form(html):
 class TestBatch5HomepagePopupRender(unittest.TestCase):
     """Paper mode (the default after signup): the homepage
     quick-trade buy form has no bot picker at all and shows the rug
-    warning; the coins page keeps the picker; SL/TP stay optional."""
+    warning; the coins page keeps the picker; SL/TP are gone
+    (batches 3/4 reverted 2026-11-29)."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -179,13 +186,15 @@ class TestBatch5HomepagePopupRender(unittest.TestCase):
         self.assertLess(buy.index("Manual trade"),
                         buy.index('id="quick-trade-buy-btn"'))
 
-    def test_homepage_sltp_still_optional(self):
+    def test_homepage_sltp_is_gone(self):
+        """Revert 2026-11-29 (batches 3/4 removed): no stop loss /
+        take profit checkboxes anywhere on the homepage buy form."""
         html = self._html("/wallet")
         buy = _buy_form(html)
-        self.assertIn('name="stop_loss"', buy)
-        self.assertIn('name="take_profit"', buy)
-        self.assertIn('name="stop_loss_pct"', buy)
-        self.assertIn('name="take_profit_pct"', buy)
+        self.assertNotIn('name="stop_loss"', buy)
+        self.assertNotIn('name="take_profit"', buy)
+        self.assertNotIn('name="stop_loss_pct"', buy)
+        self.assertNotIn('name="take_profit_pct"', buy)
 
     def test_coins_page_keeps_the_picker(self):
         html = self._html("/dashboard")
@@ -280,36 +289,18 @@ class _Batch5RouteBase(unittest.TestCase):
         form.update(data)
         return self.client.post(f"/coins/{GATE}/buy", data=form)
 
-    def _exit_row(self, mode):
-        return self.db.execute(
-            "SELECT * FROM user_exits WHERE user_id = ? "
-            "AND coin_id = ? AND mode = ?",
-            (self.user_id, GATE, mode)).fetchone()
-
-
 class TestBatch5PaperBuyNoBotField(_Batch5RouteBase):
     """A paper buy from the homepage popup shape (no bot_id field)
-    is a User buy; SL/TP still work from it when ticked."""
+    is a User buy; no exit is stored — SL/TP were removed
+    2026-11-29 (batches 3/4 reverted)."""
 
     MODE = "paper"
 
-    def test_buy_without_bot_field_succeeds_and_stores_no_exit(self):
+    def test_buy_without_bot_field_succeeds(self):
         resp = self._buy_no_bot_field(usd="4")
         self.assertEqual(resp.status_code, 200)
         html = resp.get_data(as_text=True)
         self.assertIn("Bought", html)
-        self.assertIn("User buy — no bot watching this coin.", html)
-        self.assertIsNone(self._exit_row("paper"))
-
-    def test_buy_without_bot_field_with_sl_still_stores_exit(self):
-        resp = self._buy_no_bot_field(usd="4", stop_loss="1",
-                                      stop_loss_pct="5")
-        self.assertEqual(resp.status_code, 200)
-        self.assertIn("Bought", resp.get_data(as_text=True))
-        row = self._exit_row("paper")
-        self.assertIsNotNone(row, "no user_exits row stored")
-        self.assertEqual(row["stop_loss_pct"], 5)
-        self.assertIsNone(row["take_profit_pct"])
 
 
 class TestBatch5RealBuyNoBotField(_Batch5RouteBase):
@@ -323,11 +314,9 @@ class TestBatch5RealBuyNoBotField(_Batch5RouteBase):
         self.assertEqual(resp.status_code, 200)
         html = resp.get_data(as_text=True)
         self.assertIn("Bought", html)
-        self.assertIn("User buy — no bot watching this coin.", html)
         routes.execute_real_trade.assert_called_once()
         _args, _kwargs = routes.execute_real_trade.call_args
         self.assertIsNone(_args[0], "no bot on a manual buy")
-        self.assertIsNone(self._exit_row("real"))
 
 
 if __name__ == "__main__":

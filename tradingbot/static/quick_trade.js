@@ -56,37 +56,6 @@
       el.textContent = val + ' ' + qtCoin.symbol + ' ≈ ' + qtCur + (val * qtCoin.price_usd).toFixed(2) + ' at the live price.';
     }
   }
-  function qtFmtExitPrice(v) {
-    if (!(v > 0)) return '';
-    if (v >= 0.01) return '$' + v.toFixed(4);
-    return '$' + v.toPrecision(4);
-  }
-  /* Stop loss / take profit readback on the buy form: next to each
-     % input, the trigger as both the target coin price and the P&L
-     % off the live price (qtCoin.price_usd). The exact trigger is
-     priced off the executed average cost when the buy fills and
-     shown on the result page; this is the live-price preview. */
-  function qtExitReadback() {
-    function one(boxId, pctId, outId, below) {
-      var box = document.getElementById(boxId);
-      var pctInput = document.getElementById(pctId);
-      var out = document.getElementById(outId);
-      if (!box || !pctInput || !out) return;
-      pctInput.disabled = !box.checked;
-      var pct = parseFloat(pctInput.value);
-      if (!box.checked || isNaN(pct) || pct <= 0) { out.textContent = ''; return; }
-      var dir = below ? 'below' : 'above';
-      var price = qtCoin && qtCoin.price_usd != null ? parseFloat(qtCoin.price_usd) : null;
-      if (!(price > 0)) {
-        out.textContent = pct + '% ' + dir + ' the price paid — priced when the buy fills';
-        return;
-      }
-      var target = below ? price * (1 - pct / 100) : price * (1 + pct / 100);
-      out.textContent = 'Sells at ' + qtFmtExitPrice(target) + ' (' + pct + '% ' + dir + ' the live price)';
-    }
-    one('quick-trade-sl', 'quick-trade-sl-pct', 'quick-trade-exit-sl', true);
-    one('quick-trade-tp', 'quick-trade-tp-pct', 'quick-trade-exit-tp', false);
-  }
   function qtSelect(r) {
     qtCoin = r;
     document.getElementById('quick-trade-name').textContent = r.name;
@@ -124,8 +93,6 @@
     qtSelected.classList.remove('hidden');
     qtResults.innerHTML = '';
     qtAmountKind();
-    qtExitReadback();
-    qtPctSync();
   }
 
   /* One small Solana tag when the coin has a Solana presence;
@@ -198,42 +165,6 @@
   });
   qtBuyAmount.addEventListener('input', qtEquiv);
   qtSellAmount.addEventListener('input', qtEquiv);
-  ['quick-trade-sl', 'quick-trade-sl-pct', 'quick-trade-tp', 'quick-trade-tp-pct'].forEach(function (id) {
-    var el = document.getElementById(id);
-    if (el) el.addEventListener(el.type === 'checkbox' ? 'change' : 'input', qtExitReadback);
-  });
-  qtExitReadback();
-
-  /* Quick-buy % buttons (buy-flow batch 4): each button fills the
-     buy amount with its $ value — the % of the wallet SOL it buys,
-     reserve already left behind server-side. The amount is $ so
-     the kind switches to $ first (a tokens amount would be the
-     wrong unit); the equiv + exit readback update off the input
-     event, like a typed amount. The buttons stay disabled until a
-     coin is picked, and a button the server disabled (no wallet
-     balance / no live SOL price) stays disabled. */
-  var qtPctButtons = Array.prototype.slice.call(
-    document.querySelectorAll('#quick-trade-buy-form .pct-btn'));
-  var qtPctEnabled = qtPctButtons.map(function (btn) { return !btn.disabled; });
-  function qtPctSync() {
-    qtPctButtons.forEach(function (btn, i) {
-      btn.disabled = !qtCoin || !qtPctEnabled[i];
-    });
-  }
-  qtPctButtons.forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      if (!qtCoin) return;
-      var usd = parseFloat(btn.getAttribute('data-amount-usd'));
-      if (!(usd > 0)) return;
-      var usdRadio = document.querySelector('input[name="quick-amount-kind"][value="usd"]');
-      if (usdRadio) usdRadio.checked = true;
-      qtAmountKind();
-      qtBuyAmount.value = usd;
-      qtBuyAmount.dispatchEvent(new Event('input', { bubbles: true }));
-      qtExitReadback();
-    });
-  });
-  qtPctSync();
 
   /* A link can open the popup directly: /wallet?trade=buy, or the
      coins page with ?trade=sell — used by the home BUY/SELL buttons
