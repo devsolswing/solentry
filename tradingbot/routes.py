@@ -4445,6 +4445,43 @@ def register_routes(app: Flask) -> None:
             "wallet_detail.html", **data, intents=intents,
             pumpfun_wallet=pumpfun_wallet)
 
+    def _linked_wallets(db, user_id):
+        """Wallets this user linked by public address, oldest first."""
+        return db.execute(
+            "SELECT id, name, address, created_at FROM linked_wallets "
+            "WHERE user_id = ? ORDER BY id ASC", (user_id,)).fetchall()
+
+
+    @app.route("/wallet/pumpfun")
+    @login_required
+    def wallet_pumpfun():
+        """Pump.fun trading wallet (Page 13 row 7): the house of the
+        pump.fun wallet — the linked address trading on pump.fun
+        uses, with copy, what it is, and how to change it. The text
+        is the Page 13 card's explanation, moved here, not new
+        claims."""
+        user = _current_user(app)
+        db = _db(app)
+        data = _dashboard_data(app, user, include_trenches=False)
+        if data["mode"] == "paper":
+            flash("Your real wallets live in Real trading — switch "
+                  "mode to see them.")
+            return redirect(url_for("wallet_details"))
+        pumpfun_wallet = db.execute(
+            "SELECT pumpfun_wallet FROM users WHERE id = ?",
+            (user["id"],)).fetchone()["pumpfun_wallet"]
+        linked_name = None
+        if pumpfun_wallet != data["wallet"]["pubkey"]:
+            row = db.execute(
+                "SELECT name FROM linked_wallets WHERE user_id = ? "
+                "AND address = ?", (user["id"], pumpfun_wallet)
+                ).fetchone()
+            linked_name = row["name"] if row else None
+        return render_template(
+            "wallet_pumpfun.html", **data,
+            pumpfun_wallet=pumpfun_wallet,
+            linked_name=linked_name)
+
     @app.route("/wallet/reclaim")
     @login_required
     def wallet_reclaim():

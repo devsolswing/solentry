@@ -274,14 +274,18 @@ class TestHoldingsHalfPanel(HomeRedoBase):
         # The Buy $GATE trigger in the fuel row is a jerry-can
         # icon button next to "trades left" (James, 2026-11-24),
         # not a wide button — it still opens the Buy $GATE popup.
+        # Page 13 carries no fuel row any more (wallet concept,
+        # 2026-11-29): the jerry-can button lives on the home page
+        # only, and Page 13 shows fuel in the topbar chip instead.
         css = open("tradingbot/static/style.css").read()
         self.assertIn(".gate-fuel-btn {", css)
-        for template in ("tradingbot/templates/wallet.html",
-                         "tradingbot/templates/wallet_detail.html"):
-            html = open(template).read()
-            self.assertIn("gate-fuel-btn", html)
-            self.assertIn("data-gate-buy-open", html)
-            self.assertNotIn(">Buy $GATE</button>", html)
+        html = open("tradingbot/templates/wallet.html").read()
+        self.assertIn("gate-fuel-btn", html)
+        self.assertIn("data-gate-buy-open", html)
+        self.assertNotIn(">Buy $GATE</button>", html)
+        details = open("tradingbot/templates/wallet_detail.html").read()
+        self.assertNotIn("gate-fuel-btn", details)
+        self.assertNotIn("data-gate-buy-open", details)
 
 
 class TestCoinDetailActions(HomeRedoBase):

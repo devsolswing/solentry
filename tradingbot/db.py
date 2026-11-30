@@ -37,6 +37,24 @@ CREATE TABLE IF NOT EXISTS wallets (
     FOREIGN KEY (user_id) REFERENCES users (id)
 );
 
+-- Wallets the user linked by public address (Page 13 import, 2026-11-29):
+-- a name they chose + the wallet's public address. Address-only —
+-- no private key is ever asked for, pasted, or stored here, so a
+-- linked wallet can never sign or move anything. The app wallet
+-- above stays the one wallet that holds SOL and signs trades; a
+-- linked wallet can only be picked as the pump.fun trading wallet
+-- (users.pumpfun_wallet), which is just the address trading is
+-- attributed to. No combining: balances are never added together.
+CREATE TABLE IF NOT EXISTS linked_wallets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    address TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (user_id, address),
+    FOREIGN KEY (user_id) REFERENCES users (id)
+);
+
 CREATE TABLE IF NOT EXISTS paper_portfolio (
     user_id INTEGER PRIMARY KEY,
     cash_usd REAL NOT NULL,

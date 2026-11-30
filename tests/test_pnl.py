@@ -288,20 +288,24 @@ class TestPumpfunWallet(PnlBase):
     def test_wallet_page_shows_pumpfun_wallet(self):
         # The pump.fun wallet lives in Real trading — paper mode shows
         # the paper summary instead. The wallet itself moved to
-        # /wallet/details in the fox-layout rebuild.
+        # /wallet/details in the fox-layout rebuild, and to its own
+        # page /wallet/pumpfun in the Page 13 concept (2026-11-29):
+        # Page 13 links there, and the page shows the address and
+        # the same explanation.
         self.assertNotIn(
             "Pump.fun trading wallet",
             self.client.get("/wallet").get_data(as_text=True))
         self.client.post("/choose-mode", data={
             "csrf_token": csrf(self.client, "/wallet"), "mode": "devnet"})
-        resp = self.client.get("/wallet/details")
-        html = resp.get_data(as_text=True)
+        html = self.client.get("/wallet/details").get_data(as_text=True)
+        self.assertIn("Pump.fun trading wallet", html)
+        self.assertIn('href="/wallet/pumpfun"', html)
         wallet = self.db.execute(
             "SELECT pubkey FROM wallets WHERE user_id = ?",
             (self.user_id,)).fetchone()
-        self.assertIn("Pump.fun trading wallet", html)
-        self.assertIn(wallet["pubkey"], html)
-        self.assertIn("no separate accounts", html)
+        pumpfun = self.client.get("/wallet/pumpfun").get_data(as_text=True)
+        self.assertIn(wallet["pubkey"], pumpfun)
+        self.assertIn("no separate accounts", pumpfun)
 
     def test_backfill_links_older_accounts(self):
         # Simulate a user created before the column existed.

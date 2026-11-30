@@ -265,6 +265,29 @@ body.app-shell .wrap { flex: 1 1 auto; overflow-y: auto; padding-bottom: 84px; }
 .wallet-page .card h2 { font-size: 16px; margin: 0 0 4px; }
 .wallet-page .cards { gap: 8px; margin: 8px 0; }
 .wallet-page .wallet-hero { margin: 4px 0 6px; }
+/* Page 13 wallet concept (2026-11-29, owner): the list page — big
+   gold cigar-fox logo beside the red "Still on the $GATE?" motto,
+   then eight rounded rows, the whole list fitting one phone screen.
+   The bottom nav is untouched (base.html) and nothing here draws
+   a new one. */
+.wallet-page .wallet-back { color: #ffd700; font-weight: 700; text-decoration: none; }
+.wallet-page .wallet-concept-header { display: flex; align-items: center; justify-content: center; gap: 14px; margin: 2px 0 8px; }
+/* The header fox uses the base .fox-logo rule as-is (118px, gold
+   border, circle) — full size, never shrunk. The margin/flex
+   override below is scoped to the header img, NOT a .fox-logo
+   rule, so the single gold border stays single (see
+   test_fox_logo_has_exactly_one_gold_border). */
+.wallet-page .wallet-concept-header img { margin: 0; flex: 0 0 auto; }
+.wallet-page .wallet-motto { color: #ff2d20; font-size: clamp(26px, 4.5dvh, 38px); font-weight: 900; font-style: italic; letter-spacing: -1px; line-height: 1.05; margin: 0; text-align: left; }
+.wallet-page .wallet-option-list { display: flex; flex-direction: column; gap: 6px; margin: 0 0 8px; }
+.wallet-page .wallet-option-row { display: flex; align-items: center; gap: 10px; background: #16181d; border: 1px solid #3a3f4a; border-radius: 999px; padding: 7px 14px 7px 8px; color: #fff; text-decoration: none; }
+.wallet-page .wallet-option-ico { flex: 0 0 auto; width: 34px; height: 34px; border: 2px solid #ffb300; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #ffd700; }
+.wallet-page .wallet-option-ico svg { width: 20px; height: 20px; }
+.wallet-page .wallet-option-text { flex: 1 1 auto; min-width: 0; }
+.wallet-page .wallet-option-text b { display: block; color: #ffd700; font-size: 15px; line-height: 1.2; }
+.wallet-page .wallet-option-text small { display: block; color: #fff; font-size: 12px; line-height: 1.25; }
+.wallet-page .wallet-option-chev { flex: 0 0 auto; color: #ffd700; display: flex; }
+.wallet-page .wallet-option-chev svg { width: 20px; height: 20px; }
 .wallet-page .wallet-title { color: #ffd700; font-size: 20px; margin: 6px 0 4px; }
 .wallet-page table { font-size: 12px; margin: 4px 0; }
 .wallet-page th, .wallet-page td { padding: 4px; }

@@ -549,12 +549,19 @@ class TestTrenchesPage(UiBase):
 
 
 class TestWalletDetails(UiBase):
-    def test_details_paper_shows_paper_balance_and_door_art(self):
+    def test_details_paper_shows_paper_balance_and_fox_header(self):
+        # Page 13 concept (2026-11-29): the Dogewifhat door-art
+        # hero is gone — the header is the gold cigar fox beside
+        # the red "Still on the $GATE?" motto, and paper mode still
+        # shows only the paper balance. The 🇨🇦 flag went with the
+        # old "Your wallet" title; it stays on the home page.
         self._choose_mode("paper")
         html = self._html("/wallet/details")
         self.assertIn("Paper balance", html)
-        self.assertIn("Dogewifhat walking through a door", html)
-        self.assertIn("🇨🇦", html)
+        self.assertIn("fox-gold-480.jpg", html)
+        self.assertIn("Still on the $GATE?", html)
+        self.assertNotIn("data:image/jpeg;base64,", html)
+        self.assertNotIn("Dogewifhat walking through a door", html)
         self.assertNotIn("Send history", html)
 
     def test_details_real_shows_deposit_without_platforms(self):
@@ -582,21 +589,31 @@ class TestWalletDetails(UiBase):
         # Wallet page redesign (owner, 2026-11-24 ~17:25 MST):
         # same black/gold theme as the new home page, laid out
         # COMPACT — dense, fits the screen. Clean gold headings
-        # (no emoji), compact wallet-page scope, fuel row + mode
-        # banner at the top. The topbar stays on this page (the
-        # mini-logo deletion was home-only) and the Dogewifhat
-        # door art stays too.
+        # (no emoji), compact wallet-page scope. Page 13 concept
+        # (2026-11-29) replaced the old header: no "Your wallet"
+        # title, no Dogewifhat door art, no fuel row, no mode
+        # banner — the header is the fox + motto and the page is
+        # the eight-row options list. The topbar stays on this
+        # page (the mini-logo deletion was home-only).
         for mode in ("paper", "devnet"):
             self._choose_mode(mode)
             html = self._html("/wallet/details")
             self.assertIn("wallet-page", html)
-            self.assertIn("wallet-title", html)
-            self.assertIn("Your wallet", html)
+            self.assertIn("fox-gold-480.jpg", html)
+            self.assertIn("Still on the $GATE?", html)
             self.assertIn('class="topbar"', html)
             self.assertIn('class="brand"', html)
-            self.assertIn("Dogewifhat walking through a door", html)
-            self.assertIn("gate-top-row", html)
-            self.assertIn("mode-banner", html)
+            self.assertNotIn("Dogewifhat walking through a door", html)
+            self.assertNotIn("gate-top-row", html)
+            self.assertNotIn("mode-banner", html)
+            self.assertNotIn("Your wallet", html)
+            if mode == "devnet":
+                # The eight-row list is Real-only; paper shows the
+                # paper balance card and nothing else.
+                self.assertIn("wallet-option-list", html)
+            else:
+                self.assertIn("Paper balance", html)
+                self.assertNotIn("wallet-option-list", html)
             for emoji in ("💰", "📄", "🫧", "⬆", "↩", "♻"):
                 self.assertNotIn(emoji, html)
         css = open("tradingbot/static/style.css").read()

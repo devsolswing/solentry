@@ -249,7 +249,7 @@ class TestWalletIsHomepage(HomeBase):
         self.assertIn("portfolio-head", html)
         self.assertIn("Support ID", html)
 
-    def test_wallet_has_dogewifhat_art_and_canadian_flag(self):
+    def test_wallet_has_fox_header_and_canadian_flag(self):
         self._choose_mode("paper")
         html = self._html("/wallet")
         # Home is the fox layout now; the door art lives on /wallet/details.
@@ -260,9 +260,13 @@ class TestWalletIsHomepage(HomeBase):
         self.assertIn("SolEntry fox logo", html)
         self.assertIn("🇨🇦", html)
         details = self._html("/wallet/details")
-        self.assertIn("data:image/jpeg;base64,", details)
-        self.assertIn("Dogewifhat walking through a door", details)
-        self.assertIn("🇨🇦", details)
+        # Page 13 concept (2026-11-29): the door art is gone — the
+        # header is the gold cigar fox beside the red motto, in
+        # real HTML/CSS, no embedded image.
+        self.assertNotIn("data:image/jpeg;base64,", details)
+        self.assertNotIn("Dogewifhat walking through a door", details)
+        self.assertIn("fox-gold-480.jpg", details)
+        self.assertIn("Still on the $GATE?", details)
 
     def test_wallet_paper_and_real_branches(self):
         self._choose_mode("paper")
