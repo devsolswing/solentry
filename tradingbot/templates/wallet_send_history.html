@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Send history — SolEntry{% endblock %}
+{% block content %}
+<div class="home-screen wallet-page">
+  <a class="wallet-back" href="{{ url_for('wallet_details') }}">‹ Back</a>
+  {# Send history page (2026-11-30, owner): the Send history
+     card from the wallet page as its own page — the list of past
+     sends, or "No sends yet." Paper mode never shows the real
+     sends: the page shows the paper notice instead, the same one
+     the wallet page shows in paper mode. #}
+  <div class="card" id="send-history">
+    <h2>Send history</h2>
+    {% if mode == "paper" %}
+    <p class="muted">Paper trading is fake money. Your real wallet and send history live in Real trading — switch mode in the topbar above to see them.</p>
+    {% elif intents %}
+    <table>
+      <tr><th>When</th><th>To</th><th>Amount</th><th>Status</th><th>Signature</th></tr>
+      {% for i in intents %}
+      <tr><td>{{ i.created_at }}</td><td>{{ i.destination[:8] }}…</td><td>{{ i.display_amount }} {{ i.token }}</td><td>{{ i.status }}</td><td>{{ (i.signature or '')[:12] }}</td></tr>
+      {% endfor %}
+    </table>
+    {% else %}<p class="muted">No sends yet.</p>{% endif %}
+  </div>
+</div>
+{% endblock %}

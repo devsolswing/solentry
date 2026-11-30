@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Deposit — SolEntry{% endblock %}
+{% block content %}
+<div class="home-screen wallet-page">
+  <a class="wallet-back" href="{{ url_for('wallet_details') }}">‹ Back</a>
+  {# Deposit page (2026-11-30, owner): the Deposit card from the
+     wallet page as its own page — the wallet address, Copy
+     address button, Network line. Paper mode never shows the
+     real address: the page shows the paper notice instead, the
+     same one the wallet page shows in paper mode. #}
+  <div class="card" id="deposit">
+    <h2>Deposit</h2>
+    {% if mode == "paper" %}
+    <p class="muted">Paper trading is fake money. Your real wallet and send history live in Real trading — switch mode in the topbar above to see them.</p>
+    {% else %}
+    <p>Send SOL to this address to fund your app wallet. This is <strong>your own app wallet</strong> — separate from any personal Phantom wallet.</p>
+    <div class="wallet-deposit-copy">
+      <p class="addr">{{ wallet.pubkey }}</p>
+      <button class="btn small" data-copy="{{ wallet.pubkey }}">Copy address</button>
+    </div>
+    <p class="muted small">Network: {{ network }}</p>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

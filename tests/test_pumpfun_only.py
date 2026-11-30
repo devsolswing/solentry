@@ -306,8 +306,12 @@ class TestSingleWallet(PumpfunOnlyBase):
         self.assertNotIn("platform_wallets", html)
         self.assertNotIn("Create pump.fun wallet", html)
         self.assertNotIn("Create Phantom wallet", html)
-        # The one app wallet is the pump.fun wallet.
-        self.assertIn(self.wallet_pubkey, html)
+        # The one app wallet is the pump.fun wallet — its address
+        # shows on the Deposit page (2026-11-30, owner order).
+        deposit = self.client.get("/wallet/deposit")
+        self.assertEqual(deposit.status_code, 200)
+        self.assertIn(self.wallet_pubkey,
+                      deposit.get_data(as_text=True))
 
     def test_send_sol_uses_the_app_wallet(self):
         resp = self.client.post("/wallet/send", data={

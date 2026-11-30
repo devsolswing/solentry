@@ -285,8 +285,21 @@ class TestWalletIsHomepage(HomeBase):
         self.assertNotIn("Deposit", wallet)
         self.assertNotIn("Send history", wallet)
         details = self._html("/wallet/details")
-        self.assertIn("Deposit", details)
+        # Deposit and Send history moved to their own pages
+        # 2026-11-30 (owner order): the rows stay and link to
+        # them, the cards are gone from this page.
+        self.assertIn("Wallet address for deposit", details)
+        self.assertIn('href="/wallet/deposit"', details)
         self.assertIn("Send history", details)
+        self.assertIn('href="/wallet/send-history"', details)
+        self.assertNotIn('id="deposit"', details)
+        self.assertNotIn('id="send-history"', details)
+        deposit = self._html("/wallet/deposit")
+        self.assertIn("Deposit", deposit)
+        self.assertIn("Copy address", deposit)
+        history = self._html("/wallet/send-history")
+        self.assertIn("Send history", history)
+        self.assertIn("No sends yet.", history)
         # Platform wallets are gone with the platforms module: the
         # wallet page shows the one pump.fun wallet only.
         self.assertNotIn("Platform wallets", details)

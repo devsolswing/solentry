@@ -572,20 +572,27 @@ class TestWalletDetails(UiBase):
         self.assertNotIn("Dogewifhat walking through a door", html)
         self.assertNotIn("Send history", html)
 
-    def test_details_real_shows_deposit_without_platforms(self):
+    def test_details_real_links_deposit_and_history_pages(self):
         # The pump.fun-only rebuild deleted platforms entirely:
         # one wallet (the per-user app wallet) is the pump.fun
         # wallet, so there is no "Platform wallets" section any
-        # more — Deposit and Send history stay. The Pump.fun
-        # trading wallet ROW was removed 2026-11-29 by the owner's
-        # order (a duplicate of Import): it is gone from the list
-        # and its page is gone too.
+        # more. Deposit and Send history moved to their own pages
+        # 2026-11-30 by the owner's order (the wallet page lists
+        # only the option rows now) — the rows link to them, and
+        # no Deposit or Send history card sits on this page. The
+        # Pump.fun trading wallet ROW was removed 2026-11-29 by
+        # the owner's order (a duplicate of Import): it is gone
+        # from the list and its page is gone too.
         self._choose_mode("devnet")
         html = self._html("/wallet/details")
-        self.assertIn("Deposit", html)
+        self.assertIn("Wallet address for deposit", html)
+        self.assertIn('href="/wallet/deposit"', html)
+        self.assertIn("Send history", html)
+        self.assertIn('href="/wallet/send-history"', html)
+        self.assertNotIn('id="deposit"', html)
+        self.assertNotIn('id="send-history"', html)
         self.assertNotIn("Platform wallets", html)
         self.assertNotIn("/platforms/", html)
-        self.assertIn("Send history", html)
         self.assertNotIn("Pump.fun trading wallet", html)
         self.assertNotIn("/wallet/pumpfun", html)
 

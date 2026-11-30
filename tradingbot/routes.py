@@ -4580,6 +4580,60 @@ def register_routes(app: Flask) -> None:
             pnl_range_labels=pnl_range_labels,
             pnl_24h_low=pnl_24h_low, pnl_24h_high=pnl_24h_high)
 
+    @app.route("/wallet/deposit")
+    @login_required
+    def wallet_deposit():
+        """Deposit page (2026-11-30, owner): the Deposit card from
+        the wallet page as its own page — the wallet address, Copy
+        address button, Network line. Paper mode never shows the
+        real address: the page shows the paper notice instead, the
+        same one the wallet page shows in paper mode."""
+        user = _current_user(app)
+        db = _db(app)
+        mode = _active_mode(db, user["id"])
+        wallet = _wallet(app, user["id"])
+        if not wallet:
+            flash("No app wallet.")
+            return redirect(url_for("wallet_details"))
+        return render_template(
+            "wallet_deposit.html", wallet=wallet, mode=mode,
+            mode_label=_mode_label(mode, _cfg(app)))
+
+    @app.route("/wallet/send-history")
+    @login_required
+    def wallet_send_history():
+        """Send history page (2026-11-30, owner): the Send history
+        card from the wallet page as its own page — the list of
+        past sends, or "No sends yet." Paper mode never shows the
+        real sends: the page shows the paper notice instead, the
+        same one the wallet page shows in paper mode. The history
+        table shows each send in the units it was sent in: SOL
+        for SOL sends, token units for token sends (same rule as
+        the wallet page used)."""
+        user = _current_user(app)
+        db = _db(app)
+        mode = _active_mode(db, user["id"])
+        if mode == "paper":
+            return render_template(
+                "wallet_send_history.html", intents=[], mode=mode,
+                mode_label=_mode_label(mode, _cfg(app)))
+        intents = db.execute(
+            "SELECT id, destination, amount_lamports, token, status, "
+            "signature, created_at, mint, amount_base_units, decimals "
+            "FROM send_intents WHERE user_id = ? "
+            "ORDER BY id DESC LIMIT 20", (user["id"],)).fetchall()
+        intents = [dict(row) for row in intents]
+        for item in intents:
+            if item["mint"]:
+                item["display_amount"] = \
+                    token_send_mod.format_token_amount(
+                        item["amount_base_units"], item["decimals"])
+            else:
+                item["display_amount"] = "%.4f" % lamports_to_sol(
+                    item["amount_lamports"])
+        return render_template(
+            "wallet_send_history.html", intents=intents, mode=mode,
+            mode_label=_mode_label(mode, _cfg(app)))
 
     @app.route("/wallet/reclaim")
     @login_required

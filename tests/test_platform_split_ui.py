@@ -298,15 +298,19 @@ class TestModeSeparation(SplitBase):
         self.assertNotIn("Deposit", wallet)
         self.assertNotIn("Send history", wallet)
         details = self._html("/wallet/details")
-        self.assertIn("Deposit", details)
+        self.assertIn("Wallet address for deposit", details)
+        self.assertIn('href="/wallet/deposit"', details)
         self.assertIn("Send history", details)
+        self.assertIn('href="/wallet/send-history"', details)
         # One wallet for the whole app: the pump.fun trading
         # wallet is the app wallet — no "Platform wallets" card.
         # The "Pump.fun trading wallet" ROW itself was removed
         # 2026-11-29 by the owner's order (a duplicate of Import);
-        # the one wallet now shows as the deposit address below.
+        # the one wallet now shows as the deposit address on its
+        # own page, linked from the row above.
         self.assertNotIn("Pump.fun trading wallet", details)
-        self.assertIn(self.wallet_pubkey, details)
+        deposit = self._html("/wallet/deposit")
+        self.assertIn(self.wallet_pubkey, deposit)
         self.assertNotIn("Platform wallets", details)
 
     def test_mode_switch_in_hud_flips_dashboard(self):
@@ -348,9 +352,12 @@ class TestSingleWallet(SplitBase):
         html = self._html("/wallet/details")
         # The "Pump.fun trading wallet" row was removed 2026-11-29
         # by the owner's order (a duplicate of Import) — the one
-        # wallet now shows as the deposit address on the page.
+        # wallet now shows as the deposit address on its own
+        # page, linked from the "Wallet address for deposit" row.
         self.assertNotIn("Pump.fun trading wallet", html)
-        self.assertIn(self.wallet_pubkey, html)
+        self.assertIn('href="/wallet/deposit"', html)
+        deposit = self._html("/wallet/deposit")
+        self.assertIn(self.wallet_pubkey, deposit)
         self.assertNotIn("Platform wallets", html)
         self.assertNotIn("platform_wallets", html)
         self.assertNotIn("Create pump.fun wallet", html)

@@ -128,6 +128,12 @@ class TestPage13Concept(Page13Base):
     ]
 
     def test_all_five_rows_present_with_real_links(self):
+        # Five rows since 2026-11-30 (owner order, "list only the
+        # options"): the Deposit card, Send history card and gold
+        # Support button are gone from this page — the cards live
+        # on as their own pages, so the rows link to them now
+        # (/wallet/deposit, /wallet/send-history) instead of the
+        # old #deposit / #send-history anchors.
         self._real_mode()
         html = self._html("/wallet/details")
         for row in self.ROWS:
@@ -138,12 +144,13 @@ class TestPage13Concept(Page13Base):
         self.assertNotIn('href="/wallet/import"', html)
         self.assertNotIn('href="/wallet/all"', html)
         self.assertNotIn('href="/wallet/pumpfun"', html)
-        self.assertIn('href="#deposit"', html)
+        self.assertIn('href="/wallet/deposit"', html)
         self.assertIn('href="/wallet/reclaim"', html)
         self.assertIn('href="/settings#wallet-backup"', html)
-        self.assertIn('href="#send-history"', html)
-        self.assertIn('id="deposit"', html)
-        self.assertIn('id="send-history"', html)
+        self.assertIn('href="/wallet/send-history"', html)
+        self.assertNotIn('id="deposit"', html)
+        self.assertNotIn('id="send-history"', html)
+        self.assertNotIn("Copy address", html)
         # Header deleted 2026-11-30 (owner order): no big fox
         # block, no motto anywhere on the page. The small fox
         # beside the SOL balance is the only logo left in the
@@ -172,22 +179,28 @@ class TestPage13Concept(Page13Base):
         self.assertNotIn('href="/wallet/send"', option_list)
         self.assertNotIn(">Send</b>", option_list)
 
-    def test_support_button_at_the_bottom_links_to_support(self):
-        # Gold Support button at the very bottom of the page, below
-        # the Send history row, linking to /support. The /support
-        # page itself ships with the Settings build (separate
-        # worktree) — this button only links to it, so the two
-        # pushes must go together (or Page 13 after Settings).
+    def test_below_rows_is_gone_including_support(self):
+        # Nothing below the rows (2026-11-30, owner order, "list
+        # only the options... nothing below it"): the Deposit
+        # card, the Send history card, and the gold Support
+        # button at the very bottom are all gone from this page.
+        # The cards live on as their own pages (/wallet/deposit,
+        # /wallet/send-history) — the rows link to them. Support
+        # needs no new page: it already has a home at /support,
+        # reachable from the Settings row. The page ends at the
+        # five rows, Send history last: only the closing </div>
+        # of the page wrapper follows the option list.
         self._real_mode()
         html = self._html("/wallet/details")
-        self.assertIn("Support — Get help from the SolEntry team",
-                      html)
-        self.assertIn('href="/support"', html)
-        self.assertIn("wallet-support-btn", html)
-        self.assertLess(html.index('id="send-history"'),
-                        html.index('href="/support"'))
-        css = open("tradingbot/static/style.css").read()
-        self.assertIn(".wallet-support-btn", css)
+        self.assertNotIn("Support — Get help from the SolEntry team",
+                         html)
+        self.assertNotIn("wallet-support-btn", html)
+        self.assertNotIn('id="deposit"', html)
+        self.assertNotIn('id="send-history"', html)
+        start = html.index('<nav class="wallet-option-list"')
+        end = html.index("</nav>", start) + len("</nav>")
+        self.assertTrue(html[end:].lstrip().startswith("</div>"),
+                        html[end:end + 80])
 
     def test_every_row_link_resolves(self):
         self._real_mode()
@@ -232,7 +245,11 @@ class TestPage13Balance(Page13Base):
     chart, then the five rows dropped down below it — everything
     compacted to fit one phone screen (fit-one-screen,
     2026-11-30): the chart is shorter, the rows tighter, the
-    balance fox smaller. The
+    balance fox smaller. The Deposit card, Send history card and
+    Support button below the rows were removed the same day by
+    the owner's order ("list only the options") — the cards live
+    on as their own pages, the page now ends at the five rows.
+    The
     "SOL Balance" label and the big SOL amount are RED; the USD
     conversion stays gold. The balance and chart windows carry no
     border — clean black blending into the page. No other stats in
@@ -251,7 +268,10 @@ class TestPage13Balance(Page13Base):
         self._real_mode()
         html = self._html("/wallet/details")
         self.assertNotIn("page-scroll-panel", html)
-        self.assertIn('id="send-history"', html)
+        # The cards moved to their own pages (2026-11-30): no
+        # Deposit or Send history card on this page any more.
+        self.assertNotIn('id="send-history"', html)
+        self.assertNotIn('id="deposit"', html)
         self.assertIn('id="wallet-balance"', html)
         # Placement: balance window first (no header any more),
         # then the chart and the five rows dropped down below it.
@@ -538,9 +558,14 @@ class TestPage13FitOneScreen(Page13Base):
     phone screen — in Real mode only the first option row was
     visible and rows 2-5 were cut off below the fold, unreachable.
     The big header was deleted and everything else was compacted
-    so balance + chart + all five rows + Deposit + Send history +
-    Support are all visible at once on a phone. Nothing was
-    deleted except the header and two exact duplicates: the
+    so balance + chart + all five rows are all visible at once
+    on a phone. Then the owner ordered the page to list only the
+    options ("nothing below it"): the Deposit card, the Send
+    history card and the gold Support button came off the page —
+    the cards live on as their own pages, Support already has
+    its home at /support — so the page now ends at the five rows
+    and the budget fits with real slack. Nothing was deleted
+    from the app except the header and two exact duplicates: the
     Deposit card's big SOL number repeated the balance window's
     live amount (same variable, same format), and the P&L
     figure's "in the last 24 hours" was already said by the 24h
@@ -550,10 +575,7 @@ class TestPage13FitOneScreen(Page13Base):
     same sizes, same spacing — no row compaction anywhere — and
     no border on the rows at all (plain black, no line, same as
     Settings looks). Same #ffd700 yellow, same black/gold theme,
-    no new colors. That costs height: the static budget no longer
-    fits a 744-770px phone viewport (see test_static_budget below)
-    — the overage is recorded here and in the MANIFEST for the
-    owner to decide, never hidden by shrinking the rows again.
+    no new colors.
     """
 
     # Static height budget, 360px wide phone, system-ui
@@ -570,17 +592,17 @@ class TestPage13FitOneScreen(Page13Base):
     # inner width 316px x height 100 / viewBox width 640 = 49px.
     # Rows are the Settings rows at full size: 5 x 52px rows
     # (9px padding + 34px text block, icon 28px) + 4 x 8px gaps
-    # + 6px list margin = 298px.
+    # + 6px list margin = 298px. The Deposit card (143px), Send
+    # history card (59px) and Support button (29px) came off the
+    # page 2026-11-30 by the owner's order — the old total was
+    # 726px (95px OVER at 744px); the new total fits with 136px
+    # slack. The cards live on as their own pages.
     ELEMENTS = {
         "back": 14,          # 12px font
         "balance": 58,       # 40px fox + 12px padding + 6px margin
         "chart": 125,        # 16 padding + 19 h2 + 22 head
                              # + 49 svg + 13 caption + 6 margin
         "rows": 298,         # 5 x 52px rows + 4 x 8px gaps + 6 margin
-        "deposit": 143,      # 16 padding + 19 h2 + 44 explainer
-                             # + 41 copy row + 17 network + 6 margin
-        "send_history": 59,  # 16 padding + 19 h2 + 18 empty + 6
-        "support": 29,       # 6px padding + 14px font, no margin
     }
 
     def _seed(self, hours_ago, sol):
@@ -618,18 +640,17 @@ class TestPage13FitOneScreen(Page13Base):
         html = self._html("/wallet/details")
         for marker in ('id="wallet-balance"', 'id="wallet-pnl-chart"',
                        "Wallet address for deposit", "Reclaim rent",
-                       "Export wallet", "Private key", "Send history",
-                       'id="deposit"', 'id="send-history"',
-                       "wallet-support-btn"):
+                       "Export wallet", "Private key", "Send history"):
             self.assertIn(marker, html, marker)
+        # Gone from this page (2026-11-30): both cards and the
+        # Support button — the cards live on as their own pages.
+        for gone in ('id="deposit"', 'id="send-history"',
+                     "wallet-support-btn"):
+            self.assertNotIn(gone, html, gone)
         self.assertLess(html.index('id="wallet-balance"'),
                         html.index('id="wallet-pnl-chart"'))
         self.assertLess(html.index('id="wallet-pnl-chart"'),
                         html.index('wallet-option-list'))
-        self.assertLess(html.index('id="deposit"'),
-                        html.index('id="send-history"'))
-        self.assertLess(html.index('id="send-history"'),
-                        html.index('wallet-support-btn'))
 
     def test_static_budget_rows_are_settings_verbatim(self):
         # The rows are the Settings rows, verbatim (owner order,
@@ -637,14 +658,11 @@ class TestPage13FitOneScreen(Page13Base):
         # or font overrides on the rows — the base rules (the exact
         # ones Settings uses) govern — and NO border on the rows.
         # Same #ffd700 yellow, same black/gold theme, no new
-        # colors. The compact values that remain are asserted
-        # present, then the static budget is summed and checked
-        # against phone viewports. HONEST RESULT: full-size rows
-        # cost ~110px, so the budget no longer fits a 744-770px
-        # viewport — 95px over at 744px, 69px over at 770px; it
-        # fits only at a viewport of ~839px+. That overage is
-        # recorded, not hidden by shrinking the rows again; the
-        # owner decides the next step (e.g. a shorter chart).
+        # colors. The budget now FITS: taking the Deposit card
+        # (143px), the Send history card (59px) and the Support
+        # button (29px) off the page took the old 726px total —
+        # 95px OVER at 744px — down to 495px, 136px of slack at
+        # 744px. The page ends at the five rows.
         css = open("tradingbot/static/style.css").read()
         # Base rules = the exact Settings rules (shared classes).
         for rule in (
@@ -694,7 +712,13 @@ class TestPage13FitOneScreen(Page13Base):
         # fit block (the base 1px solid #000 is removed above).
         self.assertNotIn("border: 1px solid", fit)
         self.assertNotIn("outline", fit)
-        # The compact values that remain.
+        # The compact values that remain. (The fit block's
+        # .wallet-support-btn rule is now dead — the button was
+        # removed 2026-11-30 and no page uses it — left in the
+        # CSS, harmless, matching nothing; it is NOT asserted
+        # here because it no longer styles anything. The #deposit
+        # rules still apply on the new /wallet/deposit page,
+        # which keeps the same markup.)
         for rule in (
             "body.app-shell.wallet-detail .topbar "
             "{ padding: 4px 10px; }",
@@ -709,27 +733,27 @@ class TestPage13FitOneScreen(Page13Base):
             "padding: 4px 8px; font-size: 12px; }",
             ".wallet-page #deposit .wallet-deposit-copy "
             "{ display: flex;",
-            ".wallet-page .wallet-support-btn { padding: 6px 14px;",
         ):
             self.assertIn(rule, css, rule)
         routes_src = open("tradingbot/routes.py").read()
         self.assertIn("_candles, height=100,", routes_src)
         total = sum(self.ELEMENTS.values())
-        self.assertEqual(total, 726)
-        # Recorded overage, not hidden: 95px over at 744px,
-        # 69px over at 770px. Fits only at a viewport of
-        # 726 + 39 (topbar) + 74 (wrap padding) = 839px.
-        self.assertGreater(total, self.BUDGET_744)
-        self.assertEqual(total - self.BUDGET_744, 95)
-        self.assertGreater(total, self.BUDGET_770)
-        self.assertEqual(total - self.BUDGET_770, 69)
-        self.assertEqual(total + 39 + 74, 839)
+        self.assertEqual(total, 495)
+        # Fits with real slack: 136px at 744px, 162px at 770px,
+        # 92px at 700px. Fits at a viewport of
+        # 495 + 39 (topbar) + 74 (wrap padding) = 608px.
+        self.assertLess(total, self.BUDGET_744)
+        self.assertEqual(self.BUDGET_744 - total, 136)
+        self.assertLess(total, self.BUDGET_770)
+        self.assertEqual(self.BUDGET_770 - total, 162)
+        self.assertLess(total, self.BUDGET_700)
+        self.assertEqual(self.BUDGET_700 - total, 92)
+        self.assertEqual(total + 39 + 74, 608)
         # What this test CANNOT prove: the real rendered heights
         # (browser line-height, a wrapping topbar, flash messages
-        # and send-history table rows all add height). The phone
-        # check on James's Moto G Play (744-770px viewport) is
-        # the real proof — and by this budget the Support button
-        # will clip there until the owner picks the next saving.
+        # all add height). The phone check on James's Moto G Play
+        # (744-770px viewport) is the real proof — and by this
+        # budget the whole page fits there with room to spare.
 
     def test_chart_svg_is_short(self):
         self._seed(23, 0.0200)
@@ -741,17 +765,21 @@ class TestPage13FitOneScreen(Page13Base):
         self.assertIn("<svg", section)
         self.assertIn('viewBox="0 0 640 100"', section)
 
-    def test_deposit_has_no_duplicate_big_number(self):
+    def test_deposit_page_has_address_no_duplicate_big_number(self):
+        # The Deposit card moved to its own page (2026-11-30):
+        # address, copy button, network line — and still no big
+        # SOL number repeating the balance window's live amount.
         self._real_mode()
-        html = self._html("/wallet/details")
+        html = self._html("/wallet/deposit")
         self.assertNotIn('class="big-num"', html)
-        # The Deposit card itself stays: address, copy button,
-        # network line — and the balance window still shows the
-        # live amount the big number used to repeat.
         self.assertIn('id="deposit"', html)
+        self.assertIn(self.wallet_pubkey, html)
         self.assertIn("Copy address", html)
         self.assertIn("Network: ", html)
-        self.assertIn("10.0000 SOL", html)
+        # The wallet page itself no longer carries the card.
+        details = self._html("/wallet/details")
+        self.assertNotIn('id="deposit"', details)
+        self.assertNotIn("Copy address", details)
 
     def test_pnl_figure_is_one_line(self):
         # The figure is the live balance (FakeRpc: 10.0000 SOL)
@@ -777,6 +805,83 @@ class TestPage13FitOneScreen(Page13Base):
         self.assertNotIn('id="wallet-balance"', html)
         self.assertNotIn('id="wallet-pnl-chart"', html)
         self.assertIn("wallet-detail", html)
+
+
+class TestPage13NewPages(Page13Base):
+    """Deposit + Send history as their own pages (2026-11-30,
+    owner): the wallet page lists only the option rows now, and
+    the two cards that used to sit below them live at
+    /wallet/deposit and /wallet/send-history, linked from their
+    rows. Same content as the cards showed — address + Copy
+    button + Network line, and the send list / "No sends yet."
+    Paper mode never shows the real address or the real sends:
+    both pages show the paper notice instead. /wallet/send
+    (Page 14) is a different page and is not touched.
+    """
+
+    def _seed_send(self):
+        self.db.execute(
+            "INSERT INTO send_intents (user_id, destination, "
+            "amount_lamports, token, status, signature, created_at, "
+            "mint, amount_base_units, decimals) VALUES "
+            "(?, 'Dest1111111111111111111111111111111111111111', "
+            "500000000, 'SOL', 'sent', 'sig1234567890abcdef', "
+            "'2026-11-30T07:00:00Z', '', 0, 0)",
+            (self.user_id,))
+        self.db.commit()
+
+    def test_deposit_page_real_mode(self):
+        self._real_mode()
+        html = self._html("/wallet/deposit")
+        self.assertIn('id="deposit"', html)
+        self.assertIn(self.wallet_pubkey, html)
+        self.assertIn("Copy address", html)
+        self.assertIn("Network: ", html)
+        self.assertIn("Send SOL to this address", html)
+        self.assertIn('href="/wallet/details"', html)
+
+    def test_deposit_page_paper_mode_hides_real_address(self):
+        # Paper mode (the setUp mode): the paper notice, never
+        # the real address.
+        html = self._html("/wallet/deposit")
+        self.assertIn("Paper trading is fake money", html)
+        self.assertNotIn(self.wallet_pubkey, html)
+        self.assertNotIn("Copy address", html)
+
+    def test_send_history_page_real_mode_empty(self):
+        self._real_mode()
+        html = self._html("/wallet/send-history")
+        self.assertIn('id="send-history"', html)
+        self.assertIn("No sends yet.", html)
+        self.assertIn('href="/wallet/details"', html)
+
+    def test_send_history_page_lists_sends(self):
+        self._seed_send()
+        self._real_mode()
+        html = self._html("/wallet/send-history")
+        self.assertIn("Dest1111", html)
+        self.assertIn("0.5000 SOL", html)
+        self.assertIn("sent", html)
+        self.assertIn("sig123456789", html)
+        self.assertNotIn("No sends yet.", html)
+
+    def test_send_history_page_paper_mode_hides_real_sends(self):
+        self._seed_send()
+        html = self._html("/wallet/send-history")
+        self.assertIn("Paper trading is fake money", html)
+        self.assertNotIn("Dest1111", html)
+        self.assertNotIn("0.5000 SOL", html)
+
+    def test_rows_link_to_new_pages_and_both_resolve(self):
+        self._real_mode()
+        html = self._html("/wallet/details")
+        self.assertIn('href="/wallet/deposit"', html)
+        self.assertIn('href="/wallet/send-history"', html)
+        self.assertEqual(
+            self.client.get("/wallet/deposit").status_code, 200)
+        self.assertEqual(
+            self.client.get("/wallet/send-history").status_code,
+            200)
 
 
 if __name__ == "__main__":
