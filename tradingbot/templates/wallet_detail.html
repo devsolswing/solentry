@@ -1,18 +1,16 @@
 {% extends "base.html" %}
 {% block title %}Wallet — SolEntry{% endblock %}
-{% block body_class %}fit-screen{% endblock %}
+{% block body_class %}fit-screen wallet-detail{% endblock %}
 {% block content %}
 <div class="home-screen wallet-page">
   <a class="wallet-back" href="{{ url_for('wallet') }}">‹ Back</a>
-  {# Concept header (2026-11-29, owner): the gold cigar fox in a
-     gold circle beside the red "Still on the $GATE?" motto, side
-     by side, normal proportions, logo full size — no shrink, no
-     yellow bar, no mode pill under it. The fox is the static file,
-     not an embedded image. #}
-  <div class="wallet-concept-header">
-    <img src="{{ url_for('static', filename='fox-gold-480.jpg') }}" alt="SolEntry fox logo" class="fox-logo">
-    <p class="wallet-motto">Still on the $GATE?</p>
-  </div>
+  {# Big header DELETED 2026-11-30 by the owner's order: the
+     large gold fox logo AND the red "Still on the $GATE?" motto
+     are both gone from this page. The SMALL circular fox beside
+     the SOL balance is the only logo on this page now. Scoped to
+     this page only — Settings and Support keep their headers.
+     Deleting it also frees ~146px, which is what lets the whole
+     page fit on one phone screen (fit-one-screen build). #}
 
   {% if mode == 'paper' %}
   <div class="card">
@@ -34,9 +32,10 @@
      from the home page as before. No Logout, no Password reset,
      no Logs on this page. #}
   {# Balance window (2026-11-29, owner): small, ABOVE the options
-     list — header, then the balance, then the chart and the five
-     rows dropped down below it. ONLY the live SOL balance with its
-     USD conversion, the gold fox beside it. The "SOL Balance"
+     list — balance first (the header is gone, 2026-11-30), then
+     the chart and the five rows dropped down below it. ONLY the
+     live SOL balance with its USD conversion, the gold fox beside
+     it. The "SOL Balance"
      label and the big SOL amount are RED; the USD conversion
      stays gold. (v43 FINAL: no SE / SolEntry wordmark here — the
      fox mascot stays next to the balance.) No other stats here: no
@@ -49,9 +48,11 @@
       <p class="wallet-balance-amount">{% if real_sol is not none %}<span class="wallet-balance-sol">{{ "%.4f"|format(real_sol) }} SOL</span>{% if sol_price_usd %} <span class="wallet-balance-usd">(≈ ${{ "%.2f"|format(real_sol * sol_price_usd) }} USD)</span>{% else %} <span class="wallet-balance-usd">(≈ no data)</span>{% endif %}{% else %}no data{% endif %}</p>
     </div>
   </div>
-  {# P&L chart (2026-11-29, owner): BIG candlestick chart with the
+  {# P&L chart (2026-11-29, owner): candlestick chart with the
      closing-price line overlaid, between the balance window and
-     the options list. Data is the recorded portfolio history only
+     the options list. Shorter since the 2026-11-30 fit-one-screen
+     build (overlay height 100, ~49px tall on a phone — it was
+     BIG, now it shares the screen). Data is the recorded portfolio history only
      (portfolio_snapshots, the same source as the home page chart)
      — the chart starts empty and never backfills fake history.
      Real mode: the on-chain SOL balance over time, axis in SOL
@@ -67,7 +68,7 @@
        profit figure in the left corner — small enough to fit
        without covering anything up. #}
     <div class="wallet-pnl-head">
-      <p class="wallet-pnl-figure">{% if change_24h %}<span class="wallet-pnl-value">{{ "+" if change_24h.delta >= 0 else "-" }}{{ "%.4f"|format(change_24h.delta|abs) }} SOL</span> <span class="wallet-pnl-pct">({{ "+" if change_24h.pct >= 0 else "" }}{{ "%.2f"|format(change_24h.pct) }}%)</span> in the last 24 hours{% else %}<span class="muted">No P&amp;L yet — not enough recorded history.</span>{% endif %}</p>
+      <p class="wallet-pnl-figure">{% if change_24h %}<span class="wallet-pnl-value">{{ "+" if change_24h.delta >= 0 else "-" }}{{ "%.4f"|format(change_24h.delta|abs) }} SOL</span> <span class="wallet-pnl-pct">({{ "+" if change_24h.pct >= 0 else "" }}{{ "%.2f"|format(change_24h.pct) }}%)</span>{% else %}<span class="muted">No P&amp;L yet — not enough recorded history.</span>{% endif %}</p>
       <div class="wallet-chart-ranges" role="group" aria-label="Chart period">
         {% for key, label in pnl_range_labels.items() %}
         <a class="wallet-range-btn{{ ' active' if key == pnl_range else '' }}" href="{{ url_for('wallet_details', range=key) }}" aria-label="{{ {'1h': '1 hour', '1d': '1 day', '1w': '1 week', '1mo': '1 month'}[key] }}">{{ label }}</a>
@@ -116,9 +117,13 @@
   <div class="card" id="deposit">
     <h2>Deposit</h2>
     <p>Send SOL to this address to fund your app wallet. This is <strong>your own app wallet</strong> — separate from any personal Phantom wallet.</p>
-    <p class="addr">{{ wallet.pubkey }}</p>
-    <button class="btn" data-copy="{{ wallet.pubkey }}">Copy address</button>
-    <p class="big-num">{% if real_sol is not none %}{{ "%.4f"|format(real_sol) }} SOL{% else %}Balance unavailable right now{% endif %}</p>
+    <div class="wallet-deposit-copy">
+      <p class="addr">{{ wallet.pubkey }}</p>
+      <button class="btn small" data-copy="{{ wallet.pubkey }}">Copy address</button>
+    </div>
+    {# No big SOL number here (fit-one-screen, 2026-11-30): it
+       repeated the balance window's live amount exactly — same
+       value, same format, a few lines above. #}
     <p class="muted small">Network: {{ network }}</p>
   </div>
 

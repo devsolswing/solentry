@@ -2998,8 +2998,11 @@ def register_routes(app: Flask) -> None:
         # with the closing-price line drawn OVER them in one SVG.
         # Real mode is SOL (4 decimals — a 2-decimal SOL axis would
         # round a 0.0250 SOL wallet to 0.03); paper mode is USD.
+        # Height 100 (fit-one-screen, 2026-11-30): the chart
+        # renders ~49px tall at phone width — the old 260 rendered
+        # ~137px and pushed the rows off the screen.
         portfolio_overlay_svg = candles_mod.overlay_svg(
-            _candles, height=260,
+            _candles, height=100,
             unit="SOL " if mode == "devnet" else "$",
             decimals=4 if mode == "devnet" else 2)
         activity = _activity_for_mode(db, user["id"], mode)

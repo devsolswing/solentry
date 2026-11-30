@@ -259,14 +259,17 @@ class TestWalletIsHomepage(HomeBase):
         self.assertIn("fox-red-480.jpg", html)
         self.assertIn("SolEntry fox logo", html)
         self.assertIn("🇨🇦", html)
+        self._choose_mode("devnet")
         details = self._html("/wallet/details")
         # Page 13 concept (2026-11-29): the door art is gone — the
-        # header is the gold cigar fox beside the red motto, in
-        # real HTML/CSS, no embedded image.
+        # header was the gold cigar fox beside the red motto, in
+        # real HTML/CSS, no embedded image. The big header was
+        # deleted 2026-11-30 by the owner's order: the small fox
+        # beside the SOL balance (Real mode only) is the only logo.
         self.assertNotIn("data:image/jpeg;base64,", details)
         self.assertNotIn("Dogewifhat walking through a door", details)
         self.assertIn("fox-gold-480.jpg", details)
-        self.assertIn("Still on the $GATE?", details)
+        self.assertNotIn("Still on the $GATE?", details)
 
     def test_wallet_paper_and_real_branches(self):
         self._choose_mode("paper")

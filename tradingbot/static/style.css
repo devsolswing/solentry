@@ -284,8 +284,11 @@ body.app-shell .wrap { flex: 1 1 auto; overflow-y: auto; padding-bottom: 84px; }
    page background, so the list looks smooth and seamless — the
    row is only visible through its gold icon ring, gold title and
    chevron. Gold titles, white subtitles, gold icon rings stay.
-   Compact now (2026-11-29, owner): the P&L chart above is big,
-   so the rows shrink to keep the page on one phone screen. */
+   These are the exact rules Settings uses too (same classes):
+   Page 13's rows are the Settings rows, verbatim (owner order,
+   2026-11-30) — no border on the rows anywhere (Page 13 sets
+   border: none in its fit block; Settings' own 1px solid #000
+   border is invisible black-on-black). */
 .wallet-page .wallet-option-row { display: flex; align-items: center; gap: 10px; background: #000; border: 1px solid #000; border-radius: 999px; padding: 9px 14px 9px 10px; color: #fff; text-decoration: none; }
 .wallet-page .wallet-option-ico { flex: 0 0 auto; width: 28px; height: 28px; border: 2px solid #ffb300; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #ffd700; }
 .wallet-page .wallet-option-ico svg { width: 16px; height: 16px; }
@@ -864,3 +867,63 @@ body.app-shell.fit-screen .wrap { overflow: hidden; display: flex; flex-directio
 @media (max-height: 740px) {
   .home-wordmark { font-size: 30px; }
 }
+
+/* Page 13 fit one screen (2026-11-30, owner): the page never
+   scrolls (fit-screen) and everything — balance window, P&L
+   chart, all five rows, Deposit card, Send history card, gold
+   Support button — must be visible at once on a phone. The big
+   header was deleted the same day (owner order), which freed
+   ~146px; the rest of the fit comes from this block. Scoped to
+   body.wallet-detail so no other page moves. This block sits at
+   the end of the file so it wins every tie (last rule wins).
+   ROWS ARE THE SETTINGS ROWS, VERBATIM (owner order, same day):
+   no size/padding/font overrides on .wallet-option-row,
+   .wallet-option-ico or .wallet-option-text anywhere in this
+   block — the base rules (the exact ones Settings uses: 28px
+   gold-ring icon, 16px icon, 15px #ffd700 title, 12px white
+   subtitle, 9px row padding, 8px list gap) govern, and the
+   theme is unchanged — same black/gold, same #ffd700 yellow
+   on titles, icons and chevrons, no new colors. The rows also
+   carry NO border at all (border: none below): plain black,
+   no line — same as Settings looks. That costs height (the
+   rows are ~110px taller than the compacted fit): static
+   budget, 360px wide phone (see MANIFEST + the fit test):
+   Back 14 + balance 58 + chart 125 + rows 298 + Deposit 143
+   + Send history 59 + Support 29 = 726px of content against
+   a 631px budget at a 744px viewport (95px over) and 657px
+   at 770px (69px over) — it fits only at a viewport of
+   ~839px+. A flash message or several send-history rows push
+   the page over the same way; the page still never scrolls,
+   so those cases clip at the bottom. */
+body.app-shell.wallet-detail .topbar { padding: 4px 10px; }
+body.app-shell.wallet-detail .wrap { padding: 2px 12px 72px; }
+.wallet-page .wallet-back { font-size: 12px; }
+.wallet-page .card { padding: 8px 10px; margin: 6px 0; }
+.wallet-page .wallet-balance { padding: 6px 10px; margin: 0 0 6px; gap: 10px; }
+.wallet-page .wallet-balance img { width: 40px; height: 40px; }
+.wallet-page .wallet-balance-label { font-size: 11px; }
+.wallet-page .wallet-balance-amount { font-size: 18px; }
+.wallet-page .wallet-pnl-chart { padding: 8px 10px; margin: 0 0 6px; }
+.wallet-page .wallet-pnl-chart h2 { font-size: 14px; margin: 0 0 2px; }
+.wallet-page .wallet-pnl-head { margin: 0 0 4px; }
+.wallet-page .wallet-pnl-figure { font-size: 15px; }
+.wallet-page .wallet-pnl-chart > p.muted.small { font-size: 11px; margin: 0; }
+/* Rows = Settings rows, verbatim (owner order, 2026-11-30):
+   same classes, same sizes, same spacing — no overrides on
+   row padding, icon size or title/subtitle size here, so the
+   base rules (the exact ones Settings uses) govern. The list
+   keeps its tight 6px bottom margin (page spacing, not row
+   style — Settings' own is 14px). No border on the rows:
+   plain black pills, no line, same as Settings looks (its
+   base border is 1px solid #000 — invisible black-on-black;
+   here it is removed entirely). Same #ffd700 yellow on
+   titles, icons and chevrons — the theme is unchanged. */
+.wallet-page .wallet-option-list { gap: 8px; margin: 0 0 6px; }
+.wallet-page .wallet-option-row { border: none; }
+.wallet-page #deposit h2, .wallet-page #send-history h2 { font-size: 14px; margin: 0 0 2px; }
+.wallet-page #deposit p { margin: 2px 0; font-size: 11px; }
+.wallet-page #deposit .wallet-deposit-copy { display: flex; gap: 8px; align-items: center; margin: 2px 0; }
+.wallet-page #deposit .wallet-deposit-copy .addr { flex: 1 1 auto; min-width: 0; margin: 0; padding: 4px 8px; font-size: 12px; }
+.wallet-page #deposit .wallet-deposit-copy .btn { flex: 0 0 auto; }
+.wallet-page #send-history p { margin: 2px 0; }
+.wallet-page .wallet-support-btn { padding: 6px 14px; font-size: 14px; margin-top: 0; }

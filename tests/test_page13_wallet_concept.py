@@ -1,14 +1,16 @@
 """Page 13 wallet concept (2026-11-29, owner): the wallet options
-list on /wallet/details — big fox + "Still on the $GATE?" header,
-five rounded rows, every row landing on a real page. Nothing
-listed is a dead end. Import was removed 2026-11-29 by the
-owner's order (no multi-wallet import), ALL wallets the same day
-the same way, and the Pump.fun trading wallet row the same day
-too (a duplicate of Import, per the owner) — no Import row, no
-ALL wallets row, no Pump.fun row, and no /wallet/import,
-/wallet/all or /wallet/pumpfun page. The linked_wallets table
-stays in the DB, unused now (no table-drop migration). Paper mode
-is unchanged.
+list on /wallet/details — five rounded rows, every row landing on
+a real page. Nothing listed is a dead end. Import was removed
+2026-11-29 by the owner's order (no multi-wallet import), ALL
+wallets the same day the same way, and the Pump.fun trading
+wallet row the same day too (a duplicate of Import, per the
+owner) — no Import row, no ALL wallets row, no Pump.fun row, and
+no /wallet/import, /wallet/all or /wallet/pumpfun page. The big
+header (gold fox + "Still on the $GATE?" motto) was deleted
+2026-11-30 by the owner's order — the small fox beside the SOL
+balance is the only logo on the page now. The linked_wallets
+table stays in the DB, unused now (no table-drop migration).
+Paper mode is unchanged.
 """
 
 import tempfile
@@ -142,9 +144,17 @@ class TestPage13Concept(Page13Base):
         self.assertIn('href="#send-history"', html)
         self.assertIn('id="deposit"', html)
         self.assertIn('id="send-history"', html)
-        # Concept header: gold cigar fox + motto, no yellow bar.
-        self.assertIn("fox-gold-480.jpg", html)
-        self.assertIn("Still on the $GATE?", html)
+        # Header deleted 2026-11-30 (owner order): no big fox
+        # block, no motto anywhere on the page. The small fox
+        # beside the SOL balance is the only logo left in the
+        # page content — the topbar fuel chip also uses the fox
+        # image (it is the $GATE coin image, on every page), so
+        # the count is scoped to the wallet page content.
+        self.assertNotIn("wallet-concept-header", html)
+        self.assertNotIn("wallet-motto", html)
+        self.assertNotIn("Still on the $GATE?", html)
+        body = html[html.index("home-screen wallet-page"):]
+        self.assertEqual(body.count("fox-gold-480.jpg"), 1)
 
     def test_no_dead_ends_on_the_page(self):
         self._real_mode()
@@ -217,9 +227,12 @@ class TestPage13Balance(Page13Base):
     window below Send history is gone — the cards flow on the page
     now — and a small window ABOVE the options list shows ONLY the
     live SOL balance with its USD conversion, the gold fox beside
-    it (v43 FINAL — no SE / SolEntry wordmark here). Layout: header,
-    balance window, BIG P&L chart, then the five rows dropped down
-    below it, compact (the chart is big, so the rows shrank). The
+    it (v43 FINAL — no SE / SolEntry wordmark here). Layout: balance
+    window first (the header is gone, 2026-11-30), then the P&L
+    chart, then the five rows dropped down below it — everything
+    compacted to fit one phone screen (fit-one-screen,
+    2026-11-30): the chart is shorter, the rows tighter, the
+    balance fox smaller. The
     "SOL Balance" label and the big SOL amount are RED; the USD
     conversion stays gold. The balance and chart windows carry no
     border — clean black blending into the page. No other stats in
@@ -240,8 +253,8 @@ class TestPage13Balance(Page13Base):
         self.assertNotIn("page-scroll-panel", html)
         self.assertIn('id="send-history"', html)
         self.assertIn('id="wallet-balance"', html)
-        # Placement: header, then the balance window, then the
-        # chart and the five rows dropped down below it.
+        # Placement: balance window first (no header any more),
+        # then the chart and the five rows dropped down below it.
         self.assertLess(html.index('id="wallet-balance"'),
                         html.index('id="wallet-pnl-chart"'))
         self.assertLess(html.index('id="wallet-pnl-chart"'),
@@ -331,9 +344,11 @@ class TestPage13Balance(Page13Base):
 
 
 class TestPage13PnlChart(Page13Base):
-    """Page 13 P&L chart (2026-11-29, owner): a BIG candlestick
+    """Page 13 P&L chart (2026-11-29, owner): a candlestick
     chart with the closing-price line overlaid, between the balance
-    window and the options list. Data is the recorded portfolio
+    window and the options list. Shorter since the 2026-11-30
+    fit-one-screen build (height 100, ~49px tall on a phone — it
+    was BIG, now it has to share the screen). Data is the recorded portfolio
     history only (portfolio_snapshots, same source as the home
     page chart) — the chart starts empty and never backfills fake
     history. Real mode: on-chain SOL balance over time, axis in
@@ -515,6 +530,253 @@ class TestPage13PnlChart(Page13Base):
         self.assertIn("border:none", svg)
         self.assertEqual(candles_mod.overlay_svg(candles[:1]), "")
         self.assertEqual(candles_mod.overlay_svg([]), "")
+
+
+class TestPage13FitOneScreen(Page13Base):
+    """Page 13 fit one screen (2026-11-30, owner): the page never
+    scrolls (fit-screen) and the old layout was taller than one
+    phone screen — in Real mode only the first option row was
+    visible and rows 2-5 were cut off below the fold, unreachable.
+    The big header was deleted and everything else was compacted
+    so balance + chart + all five rows + Deposit + Send history +
+    Support are all visible at once on a phone. Nothing was
+    deleted except the header and two exact duplicates: the
+    Deposit card's big SOL number repeated the balance window's
+    live amount (same variable, same format), and the P&L
+    figure's "in the last 24 hours" was already said by the 24h
+    low/high caption underneath.
+    Rows are the Settings rows, VERBATIM (owner order, same day,
+    confirmed against the Settings screenshot): same classes,
+    same sizes, same spacing — no row compaction anywhere — and
+    no border on the rows at all (plain black, no line, same as
+    Settings looks). Same #ffd700 yellow, same black/gold theme,
+    no new colors. That costs height: the static budget no longer
+    fits a 744-770px phone viewport (see test_static_budget below)
+    — the overage is recorded here and in the MANIFEST for the
+    owner to decide, never hidden by shrinking the rows again.
+    """
+
+    # Static height budget, 360px wide phone, system-ui
+    # line-height ~1.2. The numbers below are the compact design
+    # values from the fit block at the end of style.css and the
+    # overlay height in routes.py — change the CSS and this test
+    # must change with it. Topbar 39px (compacted on this page
+    # only) + wrap padding 2px top + 72px bottom leaves 631px of
+    # content at a 744px viewport, 657px at 770px, 587px at 700px.
+    BUDGET_744 = 631
+    BUDGET_770 = 657
+    BUDGET_700 = 587
+    # Element heights (px). Chart SVG renders at phone width:
+    # inner width 316px x height 100 / viewBox width 640 = 49px.
+    # Rows are the Settings rows at full size: 5 x 52px rows
+    # (9px padding + 34px text block, icon 28px) + 4 x 8px gaps
+    # + 6px list margin = 298px.
+    ELEMENTS = {
+        "back": 14,          # 12px font
+        "balance": 58,       # 40px fox + 12px padding + 6px margin
+        "chart": 125,        # 16 padding + 19 h2 + 22 head
+                             # + 49 svg + 13 caption + 6 margin
+        "rows": 298,         # 5 x 52px rows + 4 x 8px gaps + 6 margin
+        "deposit": 143,      # 16 padding + 19 h2 + 44 explainer
+                             # + 41 copy row + 17 network + 6 margin
+        "send_history": 59,  # 16 padding + 19 h2 + 18 empty + 6
+        "support": 29,       # 6px padding + 14px font, no margin
+    }
+
+    def _seed(self, hours_ago, sol):
+        when = (datetime.now(timezone.utc)
+                - timedelta(hours=hours_ago)).strftime(_FMT)
+        pnl_mod.record_snapshot(self.db, self.user_id, 0.0, 0.0,
+                                sol, now=when)
+
+    def _chart_section(self, html):
+        start = html.index('id="wallet-pnl-chart"')
+        end = html.index('<nav class="wallet-option-list"', start)
+        return html[start:end]
+
+    def test_header_is_gone_balance_fox_is_the_only_logo(self):
+        self._real_mode()
+        html = self._html("/wallet/details")
+        self.assertNotIn("wallet-concept-header", html)
+        self.assertNotIn("wallet-motto", html)
+        self.assertNotIn("Still on the $GATE?", html)
+        # Count scoped to the page content: the topbar fuel chip
+        # also uses the fox image (the $GATE coin image, on every
+        # page), so a whole-page count is 2. Inside the wallet
+        # page the balance fox is the only logo.
+        body = html[html.index("home-screen wallet-page"):]
+        self.assertEqual(body.count("fox-gold-480.jpg"), 1)
+
+    def test_fit_screen_class_still_on_the_page(self):
+        self._real_mode()
+        html = self._html("/wallet/details")
+        self.assertIn(
+            'class="app-shell fit-screen wallet-detail"', html)
+
+    def test_everything_renders_in_real_mode_in_order(self):
+        self._real_mode()
+        html = self._html("/wallet/details")
+        for marker in ('id="wallet-balance"', 'id="wallet-pnl-chart"',
+                       "Wallet address for deposit", "Reclaim rent",
+                       "Export wallet", "Private key", "Send history",
+                       'id="deposit"', 'id="send-history"',
+                       "wallet-support-btn"):
+            self.assertIn(marker, html, marker)
+        self.assertLess(html.index('id="wallet-balance"'),
+                        html.index('id="wallet-pnl-chart"'))
+        self.assertLess(html.index('id="wallet-pnl-chart"'),
+                        html.index('wallet-option-list'))
+        self.assertLess(html.index('id="deposit"'),
+                        html.index('id="send-history"'))
+        self.assertLess(html.index('id="send-history"'),
+                        html.index('wallet-support-btn'))
+
+    def test_static_budget_rows_are_settings_verbatim(self):
+        # The rows are the Settings rows, verbatim (owner order,
+        # 2026-11-30): the fit block must contain NO size, padding
+        # or font overrides on the rows — the base rules (the exact
+        # ones Settings uses) govern — and NO border on the rows.
+        # Same #ffd700 yellow, same black/gold theme, no new
+        # colors. The compact values that remain are asserted
+        # present, then the static budget is summed and checked
+        # against phone viewports. HONEST RESULT: full-size rows
+        # cost ~110px, so the budget no longer fits a 744-770px
+        # viewport — 95px over at 744px, 69px over at 770px; it
+        # fits only at a viewport of ~839px+. That overage is
+        # recorded, not hidden by shrinking the rows again; the
+        # owner decides the next step (e.g. a shorter chart).
+        css = open("tradingbot/static/style.css").read()
+        # Base rules = the exact Settings rules (shared classes).
+        for rule in (
+            ".wallet-page .wallet-option-list { display: flex; "
+            "flex-direction: column; gap: 8px; margin: 0 0 14px; }",
+            ".wallet-page .wallet-option-row { display: flex; "
+            "align-items: center; gap: 10px; background: #000; "
+            "border: 1px solid #000; border-radius: 999px; "
+            "padding: 9px 14px 9px 10px; color: #fff; "
+            "text-decoration: none; }",
+            ".wallet-page .wallet-option-ico { flex: 0 0 auto; "
+            "width: 28px; height: 28px; border: 2px solid "
+            "#ffb300; border-radius: 50%; display: flex; "
+            "align-items: center; justify-content: center; "
+            "color: #ffd700; }",
+            ".wallet-page .wallet-option-ico svg "
+            "{ width: 16px; height: 16px; }",
+            ".wallet-page .wallet-option-text b { display: block; "
+            "color: #ffd700; font-size: 15px; line-height: 1.25; }",
+            ".wallet-page .wallet-option-text small "
+            "{ display: block; color: #fff; font-size: 12px; "
+            "line-height: 1.3; }",
+            ".wallet-page .wallet-option-chev { flex: 0 0 auto; "
+            "color: #ffd700; display: flex; }",
+        ):
+            self.assertIn(rule, css, rule)
+        # Fit block: the ONLY row rules are the 8px gap and
+        # border: none — no size/padding/font overrides at all.
+        fit_start = css.index("/* Page 13 fit one screen")
+        fit = css[fit_start:]
+        self.assertIn(
+            ".wallet-page .wallet-option-list "
+            "{ gap: 8px; margin: 0 0 6px; }", fit)
+        self.assertIn(
+            ".wallet-page .wallet-option-row { border: none; }",
+            fit)
+        for gone in (
+            ".wallet-option-row { padding: 2px",
+            ".wallet-option-ico { width: 24px",
+            ".wallet-option-ico svg { width: 14px",
+            ".wallet-option-text b { font-size: 14px",
+            ".wallet-option-text small { font-size: 11px",
+            ".wallet-option-list { gap: 3px",
+        ):
+            self.assertNotIn(gone, fit, gone)
+        # No border, outline or ring on the rows anywhere in the
+        # fit block (the base 1px solid #000 is removed above).
+        self.assertNotIn("border: 1px solid", fit)
+        self.assertNotIn("outline", fit)
+        # The compact values that remain.
+        for rule in (
+            "body.app-shell.wallet-detail .topbar "
+            "{ padding: 4px 10px; }",
+            "body.app-shell.wallet-detail .wrap "
+            "{ padding: 2px 12px 72px; }",
+            ".wallet-page .wallet-balance img "
+            "{ width: 40px; height: 40px; }",
+            ".wallet-page .wallet-balance "
+            "{ padding: 6px 10px; margin: 0 0 6px; gap: 10px; }",
+            ".wallet-page #deposit .wallet-deposit-copy .addr "
+            "{ flex: 1 1 auto; min-width: 0; margin: 0; "
+            "padding: 4px 8px; font-size: 12px; }",
+            ".wallet-page #deposit .wallet-deposit-copy "
+            "{ display: flex;",
+            ".wallet-page .wallet-support-btn { padding: 6px 14px;",
+        ):
+            self.assertIn(rule, css, rule)
+        routes_src = open("tradingbot/routes.py").read()
+        self.assertIn("_candles, height=100,", routes_src)
+        total = sum(self.ELEMENTS.values())
+        self.assertEqual(total, 726)
+        # Recorded overage, not hidden: 95px over at 744px,
+        # 69px over at 770px. Fits only at a viewport of
+        # 726 + 39 (topbar) + 74 (wrap padding) = 839px.
+        self.assertGreater(total, self.BUDGET_744)
+        self.assertEqual(total - self.BUDGET_744, 95)
+        self.assertGreater(total, self.BUDGET_770)
+        self.assertEqual(total - self.BUDGET_770, 69)
+        self.assertEqual(total + 39 + 74, 839)
+        # What this test CANNOT prove: the real rendered heights
+        # (browser line-height, a wrapping topbar, flash messages
+        # and send-history table rows all add height). The phone
+        # check on James's Moto G Play (744-770px viewport) is
+        # the real proof — and by this budget the Support button
+        # will clip there until the owner picks the next saving.
+
+    def test_chart_svg_is_short(self):
+        self._seed(23, 0.0200)
+        self._seed(0.5, 0.0250)
+        self._seed(1 / 6, 0.0300)
+        self._real_mode()
+        html = self._html("/wallet/details")
+        section = self._chart_section(html)
+        self.assertIn("<svg", section)
+        self.assertIn('viewBox="0 0 640 100"', section)
+
+    def test_deposit_has_no_duplicate_big_number(self):
+        self._real_mode()
+        html = self._html("/wallet/details")
+        self.assertNotIn('class="big-num"', html)
+        # The Deposit card itself stays: address, copy button,
+        # network line — and the balance window still shows the
+        # live amount the big number used to repeat.
+        self.assertIn('id="deposit"', html)
+        self.assertIn("Copy address", html)
+        self.assertIn("Network: ", html)
+        self.assertIn("10.0000 SOL", html)
+
+    def test_pnl_figure_is_one_line(self):
+        # The figure is the live balance (FakeRpc: 10.0000 SOL)
+        # minus the snapshot NEAREST 24h ago (pnl.change_24h),
+        # so the 23h seed sets the baseline: 10.0000 - 9.9950 =
+        # +0.0050 SOL (+0.05%). The seeds must sit near the live
+        # balance — small seeds like 0.0200 make the figure
+        # +9.9800 SOL (+49900.00%), which is what the formula
+        # really computes, not a bug in it.
+        self._seed(23, 9.9950)
+        self._seed(0.5, 10.0000)
+        self._seed(1 / 6, 10.0050)
+        self._real_mode()
+        html = self._html("/wallet/details")
+        section = self._chart_section(html)
+        self.assertIn("+0.0050 SOL", section)
+        self.assertIn("(+0.05%)", section)
+        self.assertNotIn("in the last 24 hours", section)
+
+    def test_paper_mode_still_fits(self):
+        html = self._html("/wallet/details")
+        self.assertIn("Paper balance", html)
+        self.assertNotIn('id="wallet-balance"', html)
+        self.assertNotIn('id="wallet-pnl-chart"', html)
+        self.assertIn("wallet-detail", html)
 
 
 if __name__ == "__main__":

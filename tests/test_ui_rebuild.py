@@ -552,17 +552,22 @@ class TestTrenchesPage(UiBase):
 
 
 class TestWalletDetails(UiBase):
-    def test_details_paper_shows_paper_balance_and_fox_header(self):
+    def test_details_paper_shows_paper_balance_no_header(self):
         # Page 13 concept (2026-11-29): the Dogewifhat door-art
-        # hero is gone — the header is the gold cigar fox beside
-        # the red "Still on the $GATE?" motto, and paper mode still
-        # shows only the paper balance. The 🇨🇦 flag went with the
-        # old "Your wallet" title; it stays on the home page.
+        # hero is gone. The big header (gold cigar fox beside the
+        # red "Still on the $GATE?" motto) was deleted 2026-11-30
+        # by the owner's order — the small fox beside the SOL
+        # balance is the only logo, and it only renders in Real
+        # mode, so paper mode has no fox and no motto at all.
+        # Paper mode still shows only the paper balance. The 🇨🇦
+        # flag went with the old "Your wallet" title; it stays on
+        # the home page.
         self._choose_mode("paper")
         html = self._html("/wallet/details")
         self.assertIn("Paper balance", html)
-        self.assertIn("fox-gold-480.jpg", html)
-        self.assertIn("Still on the $GATE?", html)
+        self.assertNotIn("fox-gold-480.jpg", html)
+        self.assertNotIn("Still on the $GATE?", html)
+        self.assertNotIn("wallet-concept-header", html)
         self.assertNotIn("data:image/jpeg;base64,", html)
         self.assertNotIn("Dogewifhat walking through a door", html)
         self.assertNotIn("Send history", html)
@@ -597,17 +602,17 @@ class TestWalletDetails(UiBase):
         # headings (no emoji), wallet-page scope. Page 13 concept
         # (2026-11-29) replaced the old header: no "Your wallet"
         # title, no Dogewifhat door art, no fuel row, no mode
-        # banner — the header is the fox + motto, the balance
-        # window sits above the five-row options list, and the
-        # layout is roomy (dropped down, bigger rows and text).
-        # The topbar stays on this page (the mini-logo deletion
-        # was home-only).
+        # banner. The big header itself (fox + motto) was deleted
+        # 2026-11-30 by the owner's order — the small fox beside
+        # the SOL balance is the only logo, and it renders in Real
+        # mode only; the balance window sits above the five-row
+        # options list. The topbar stays on this page (the
+        # mini-logo deletion was home-only).
         for mode in ("paper", "devnet"):
             self._choose_mode(mode)
             html = self._html("/wallet/details")
             self.assertIn("wallet-page", html)
-            self.assertIn("fox-gold-480.jpg", html)
-            self.assertIn("Still on the $GATE?", html)
+            self.assertNotIn("Still on the $GATE?", html)
             self.assertIn('class="topbar"', html)
             self.assertIn('class="brand"', html)
             self.assertNotIn("Dogewifhat walking through a door", html)
@@ -615,10 +620,14 @@ class TestWalletDetails(UiBase):
             self.assertNotIn("mode-banner", html)
             self.assertNotIn("Your wallet", html)
             if mode == "devnet":
-                # The five-row list is Real-only; paper shows the
-                # paper balance card and nothing else.
+                # The balance fox is the only logo; the five-row
+                # list is Real-only.
+                self.assertIn("fox-gold-480.jpg", html)
                 self.assertIn("wallet-option-list", html)
             else:
+                # Paper shows the paper balance card and nothing
+                # else — no fox, no rows.
+                self.assertNotIn("fox-gold-480.jpg", html)
                 self.assertIn("Paper balance", html)
                 self.assertNotIn("wallet-option-list", html)
             for emoji in ("💰", "📄", "🫧", "⬆", "↩", "♻"):
