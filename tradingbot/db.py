@@ -55,6 +55,23 @@ CREATE TABLE IF NOT EXISTS linked_wallets (
     FOREIGN KEY (user_id) REFERENCES users (id)
 );
 
+-- Messages a user sends to support from /support (Settings concept,
+-- 2026-11-29): the user's own words, stored in the app database so
+-- support can read them. Nothing here is live chat — a message sits
+-- as 'open' until support answers it from the admin side (the admin
+-- portal inbox is staged, not live yet, and is the other half of
+-- this). No reply channel exists in the app yet.
+CREATE TABLE IF NOT EXISTS support_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    username TEXT NOT NULL,
+    topic TEXT NOT NULL,
+    message TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (user_id) REFERENCES users (id)
+);
+
 CREATE TABLE IF NOT EXISTS paper_portfolio (
     user_id INTEGER PRIMARY KEY,
     cash_usd REAL NOT NULL,

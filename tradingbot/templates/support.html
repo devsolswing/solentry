@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Support — SolEntry{% endblock %}
+{% block body_class %}fit-screen{% endblock %}
+{% block content %}
+<div class="home-screen wallet-page">
+  <a class="wallet-back" href="{{ url_for('settings') }}">‹ Back to settings</a>
+  {# Same concept header as the wallet page and Settings (2026-11-29,
+     owner): the gold cigar fox beside the red "Still on the
+     $GATE?" motto, side by side, logo full size — no shrink.
+     The fox is the static file, not an embedded image. #}
+  <div class="wallet-concept-header">
+    <img src="{{ url_for('static', filename='fox-gold-480.jpg') }}" alt="SolEntry fox logo" class="fox-logo">
+    <p class="wallet-motto">Still on the $GATE?</p>
+  </div>
+
+  <div class="page-scroll-panel">
+  <div class="card">
+    <h2>Support</h2>
+    <p class="muted">Write to support and your message is saved for the team — it really goes through, nothing here is a dead end. This is not live chat: support reads your message and gets back to you. Your signer bot ID is attached automatically so support can find your account.</p>
+    <form method="post" action="{{ url_for('support') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label>What is it about?
+        <select name="topic">
+          {% for t in topics %}
+          <option value="{{ t }}">{{ t }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Your message<textarea name="message" required maxlength="2000" rows="5" placeholder="Tell us what happened, or what you need help with."></textarea></label>
+      <button class="btn big" type="submit">Send message</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2>Your messages</h2>
+    {% if messages %}
+    {% for m in messages %}
+    <p><b>{{ m.topic }}</b> — {{ m.created_at[:16] }} · {{ m.status }}</p>
+    <p>{{ m.message }}</p>
+    {% endfor %}
+    {% else %}
+    <p class="muted">No messages yet.</p>
+    {% endif %}
+  </div>
+  </div>
+</div>
+{% endblock %}

@@ -2241,6 +2241,102 @@ def register_routes(app: Flask) -> None:
               "forgot-password page if you ever get locked out.")
         return redirect(url_for("settings"))
 
+    @app.route("/settings/change-password", methods=["POST"])
+    @login_required
+    def settings_change_password():
+        """Change the logged-in user's own password, from Settings.
+
+        There was no in-Settings password reset before this (the
+        only reset path was the logged-out /forgot-password flow),
+        so the Settings concept's "Reset password" row (2026-11-29)
+        gets this as its home. The current password is verified
+        first, with the same lockout counting as a wrong login.
+        The new password goes through _set_account_password, so
+        the wallet key is re-encrypted with it and stays the
+        owner's — exactly like every other password change."""
+        _csrf_check()
+        user = _current_user(app)
+        db = _db(app)
+        row = db.execute(
+            "SELECT username, password_hash, salt, pw_version, email "
+            "FROM users WHERE id = ?", (user["id"],)).fetchone()
+        if row is None:
+            return redirect(url_for("settings"))
+        if _check_login_lock(app, row["username"]):
+            flash("Too many failed tries. Locked for 15 minutes.")
+            return redirect(url_for("settings") + "#reset-password")
+        current = request.form.get("current_password") or ""
+        if int(row["pw_version"] or 1) == 2:
+            current_ok = verify_account_password(
+                current, row["email"] or "", row["salt"],
+                row["password_hash"])
+        else:
+            current_ok = verify_password(
+                current, row["salt"], row["password_hash"])
+        if not current_ok:
+            _record_login_fail(app, row["username"])
+            flash("Wrong current password.")
+            return redirect(url_for("settings") + "#reset-password")
+        new_password = request.form.get("new_password") or ""
+        confirm = request.form.get("confirm_password") or ""
+        if len(new_password) < 8:
+            flash("The new password must be at least 8 characters.")
+            return redirect(url_for("settings") + "#reset-password")
+        if new_password != confirm:
+            flash("The new passwords do not match.")
+            return redirect(url_for("settings") + "#reset-password")
+        _clear_login_fails(app, row["username"])
+        _set_account_password(db, _cfg(app), user["id"], new_password)
+        _log(app, user["id"], "password_change",
+             "Password changed in Settings.")
+        flash("Password changed.")
+        return redirect(url_for("settings") + "#reset-password")
+
+    SUPPORT_TOPICS = ("General help", "A trade problem", "My wallet",
+                      "My bots", "Something else")
+
+    @app.route("/support", methods=["GET", "POST"])
+    @login_required
+    def support():
+        """The user's side of support (Settings concept, 2026-11-29):
+        a page where the user writes to support. The message is
+        saved in support_messages and shown back to the user with
+        its status — nothing is faked, the send really lands in
+        the database. There is no live chat and no in-app reply
+        channel yet: replies come from the admin side once the
+        admin portal (staged, not live) ships and reads this
+        table."""
+        user = _current_user(app)
+        db = _db(app)
+        if request.method == "POST":
+            _csrf_check()
+            topic = (request.form.get("topic") or "").strip()
+            message = (request.form.get("message") or "").strip()
+            if topic not in SUPPORT_TOPICS:
+                flash("Pick a topic for your message.")
+                return redirect(url_for("support"))
+            if not 1 <= len(message) <= 2000:
+                flash("Your message must be 1-2000 characters.")
+                return redirect(url_for("support"))
+            db.execute(
+                "INSERT INTO support_messages "
+                "(user_id, username, topic, message) "
+                "VALUES (?, ?, ?, ?)",
+                (user["id"], user["username"], topic, message))
+            db.commit()
+            _log(app, user["id"], "support_message",
+                 f"Support message sent ({topic}).")
+            flash("Message sent — thank you. Support will get back "
+                  "to you.")
+            return redirect(url_for("support"))
+        messages = db.execute(
+            "SELECT id, topic, message, status, created_at "
+            "FROM support_messages WHERE user_id = ? "
+            "ORDER BY id DESC LIMIT 20",
+            (user["id"],)).fetchall()
+        return render_template("support.html", messages=messages,
+                               topics=SUPPORT_TOPICS)
+
     @app.route("/forgot-password", methods=["GET", "POST"])
     def forgot_password():
         if request.method == "POST":

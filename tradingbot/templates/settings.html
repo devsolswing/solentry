@@ -1,13 +1,72 @@
 {% extends "base.html" %}
 {% block title %}Account Settings — SolEntry{% endblock %}
+{% block body_class %}fit-screen{% endblock %}
 {% block content %}
-<div class="card narrow">
-  <h1>Account settings</h1>
+<div class="home-screen wallet-page">
+  <a class="wallet-back" href="{{ url_for('wallet') }}">‹ Back</a>
+  {# Concept header (Settings concept, 2026-11-29, owner): the same
+     header as the wallet page — the gold cigar fox in a gold circle beside
+     the red "Still on the $GATE?" motto, side by side, normal
+     proportions, logo full size — no shrink. The fox is the static
+     file, not an embedded image. #}
+  <div class="wallet-concept-header">
+    <img src="{{ url_for('static', filename='fox-gold-480.jpg') }}" alt="SolEntry fox logo" class="fox-logo">
+    <p class="wallet-motto">Still on the $GATE?</p>
+  </div>
 
-  <h2>Personal Details</h2>
+  {# The settings options list: seven rounded rows, every one
+     landing on a real page or section. Nothing here is a dead end.
+     Account details, Recovery question, Passkeys, Promo code and
+     Wallet are sections below on this page; Support is its own
+     page (/support); Reset password is the change-password form
+     below — there was no in-Settings password reset before this
+     build, so one was built as its home. Nothing that was on
+     Settings before is gone: every section below is reachable
+     from its row. #}
+  <nav class="wallet-option-list" aria-label="Settings options">
+    <a class="wallet-option-row" href="#account-details">
+      <span class="wallet-option-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span>
+      <span class="wallet-option-text"><b>Account details</b><small>Your username and signing bot ID</small></span>
+      <span class="wallet-option-chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span>
+    </a>
+    <a class="wallet-option-row" href="#recovery-question">
+      <span class="wallet-option-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></span>
+      <span class="wallet-option-text"><b>Recovery question</b><small>Set or replace your recovery question</small></span>
+      <span class="wallet-option-chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span>
+    </a>
+    <a class="wallet-option-row" href="#passkeys">
+      <span class="wallet-option-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
+      <span class="wallet-option-text"><b>Passkeys</b><small>Sign in with fingerprint, face or PIN</small></span>
+      <span class="wallet-option-chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span>
+    </a>
+    <a class="wallet-option-row" href="#promo-code">
+      <span class="wallet-option-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 12 20 22 4 22 4 12"/><rect x="2" y="7" width="20" height="5"/><line x1="12" y1="22" x2="12" y2="7"/><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"/><path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/></svg></span>
+      <span class="wallet-option-text"><b>Promo code</b><small>Redeem a code for free trades</small></span>
+      <span class="wallet-option-chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span>
+    </a>
+    <a class="wallet-option-row" href="#wallet-backup">
+      <span class="wallet-option-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></span>
+      <span class="wallet-option-text"><b>Wallet</b><small>Back up and export your wallet key</small></span>
+      <span class="wallet-option-chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span>
+    </a>
+    <a class="wallet-option-row" href="{{ url_for('support') }}">
+      <span class="wallet-option-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span>
+      <span class="wallet-option-text"><b>Support</b><small>Message support for help</small></span>
+      <span class="wallet-option-chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span>
+    </a>
+    <a class="wallet-option-row" href="#reset-password">
+      <span class="wallet-option-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></span>
+      <span class="wallet-option-text"><b>Reset password</b><small>Change your password</small></span>
+      <span class="wallet-option-chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span>
+    </a>
+  </nav>
+
+  <div class="page-scroll-panel">
+  <div class="card narrow">
+  <h2 id="account-details">Personal Details</h2>
   <p>Username: <b>{{ username }}</b></p>
 
-  <h2>Recovery question</h2>
+  <h2 id="recovery-question">Recovery question</h2>
   <p class="muted">If you forget your password, the forgot-password page will ask you this question. Pick something only you know — the answer is stored hashed, like your password, and never shown anywhere.</p>
   {% if has_recovery %}
   <p>✅ Question set: <b>{{ recovery_question }}</b>{% if recovery_hint %} (hint: {{ recovery_hint }}){% endif %}</p>
@@ -23,7 +82,7 @@
     <button class="btn big" type="submit">Save recovery question</button>
   </form>
 
-  <h2>Passkeys</h2>
+  <h2 id="passkeys">Passkeys</h2>
   <p class="muted">A passkey lets you sign in with your phone's fingerprint, face, or PIN instead of typing your password. Your password still works too. The private key never leaves your device — only the public key is stored here.</p>
   {% if passkeys %}
   <ul>
@@ -42,7 +101,7 @@
   <button class="btn" type="button" id="passkey-register-btn">Register a passkey</button>
   <p class="muted" id="passkey-status"></p>
 
-  <h2>Promo code</h2>
+  <h2 id="promo-code">Promo code</h2>
   <p class="muted">Have a promo code? Enter it here to add its trades to your balance.</p>
   <form method="post" action="{{ url_for('settings_promo_code') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -50,7 +109,7 @@
     <button class="btn big" type="submit">Redeem code</button>
   </form>
 
-  <h2>Signing bot</h2>
+  <h2 id="signing-bot">Signing bot</h2>
   <p class="muted">Your account has one dedicated signing bot — it signs your real trades for you, on {{ network }}, only for trades your bots' rules allow. Give this ID to tech support if you ever need help with your account.</p>
   {% if support_id %}
   <p>Support ID: <b>{{ support_id }}</b></p>
@@ -87,8 +146,20 @@
   </form>
   {% endif %}
 
+  <h2 id="reset-password">Reset password</h2>
+  <p class="muted">Change your password here. Your wallet stays yours — it is re-encrypted with the new password automatically, and your old password stops working right away.</p>
+  <form method="post" action="{{ url_for('settings_change_password') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Current password<input type="password" name="current_password" required autocomplete="current-password" placeholder="Enter your current password"></label>
+    <label>New password<input type="password" name="new_password" required autocomplete="new-password" placeholder="At least 8 characters"></label>
+    <label>New password again<input type="password" name="confirm_password" required autocomplete="new-password" placeholder="Repeat the new password"></label>
+    <button class="btn big" type="submit">Change password</button>
+  </form>
+
   <p><a href="{{ url_for('wallet') }}">← Back to wallet</a></p>
   <p><a href="{{ url_for('logout') }}">Log out</a></p>
+  </div>
+  </div>
 </div>
 <script src="{{ url_for('static', filename='passkey.js') }}"></script>
 {% endblock %}
