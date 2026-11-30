@@ -218,6 +218,65 @@ def candles_svg(candles: list, width: int = 640, height: int = 200,
         f'</svg>')
 
 
+def overlay_svg(candles: list, width: int = 640, height: int = 260,
+                unit: str = "SOL ", decimals: int = 4) -> str:
+    """Candlesticks with the closing-price line drawn OVER them in
+    one SVG: the candle bodies show each bucket's range, the gold
+    line joins the closes, so the two can never disagree — both
+    are drawn from the SAME candles, same frame, same scale.
+    Empty string when there are fewer than two candles, exactly
+    like the separate views. Axis labels are the highest/lowest
+    value in the candles shown, in `unit` with `decimals` places
+    (SOL balances need 4 decimals; a 2-decimal SOL axis would
+    round a 0.0250 SOL wallet to 0.03)."""
+    frame = _frame(candles, width, height, unit)
+    if frame is None:
+        return ""
+    (t0, _t1, v0, v1, pad_x, pad_y, _plot_w, plot_h, slot_w,
+     span_t, span_v) = frame
+
+    def _y(v):
+        return pad_y + (1 - (v - v0) / span_v) * plot_h
+
+    def _xy(i, v):
+        x = pad_x + (i + 0.5) * slot_w
+        return f"{x:.1f},{_y(v):.1f}"
+
+    body_w = max(2.0, slot_w * 0.6)
+    parts = []
+    for i, c in enumerate(candles):
+        cx = pad_x + (i + 0.5) * slot_w
+        up = c["close"] >= c["open"]
+        colour = "#4ade80" if up else "#f87171"
+        y_high = _y(c["high"])
+        y_low = _y(c["low"])
+        y_open = _y(c["open"])
+        y_close = _y(c["close"])
+        top = min(y_open, y_close)
+        bottom = max(y_open, y_close)
+        if bottom - top < 1.0:
+            bottom = top + 1.0  # a flat candle still draws a body
+        parts.append(
+            f'<line x1="{cx:.1f}" y1="{y_high:.1f}" x2="{cx:.1f}" '
+            f'y2="{y_low:.1f}" stroke="{colour}" stroke-width="1.5"/>'
+            f'<rect x="{cx - body_w / 2:.1f}" y="{top:.1f}" '
+            f'width="{body_w:.1f}" height="{bottom - top:.1f}" '
+            f'fill="{colour}"/>')
+    closes = [c["close"] for c in candles]
+    line = " ".join(_xy(i, v) for i, v in enumerate(closes))
+    return (
+        f'<svg viewBox="0 0 {width} {height}" width="100%" '
+        f'role="img" aria-label="Candlestick chart with closing-price line" '
+        f'style="background:#000;border:none;border-radius:8px">'
+        + "".join(parts) +
+        f'<polyline points="{line}" fill="none" stroke="#ffd700" '
+        f'stroke-width="2"/>'
+        f'<text x="{pad_x}" y="{pad_y - 2}" fill="#aaa" font-size="11">'
+        f'{unit}{v1:,.{decimals}f}</text>'
+        f'<text x="{pad_x}" y="{height - 2}" fill="#aaa" font-size="11">'
+        f'{unit}{v0:,.{decimals}f}</text>'
+        f'</svg>')
+
 def line_svg(candles: list, width: int = 640, height: int = 200,
              unit: str = "$") -> str:
     """The "regular" line chart from the SAME candles — a polyline

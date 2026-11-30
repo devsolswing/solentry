@@ -22,16 +22,66 @@
     <p class="muted small">Paper trading is fake money. Your real wallet and send history live in Real trading — switch mode in the topbar above to see them.</p>
   </div>
   {% else %}
-  {# The wallet options list: six rounded rows, every one landing
-     on a real page. Nothing here is a dead end — a row with no home
-     got a page built for it (Pump.fun wallet).
-     Import was removed 2026-11-29 by the owner's order (no
-     multi-wallet import): no Import row, no /wallet/import page.
-     ALL wallets was removed the same day by the owner's order:
-     no ALL wallets row, no /wallet/all page.
-     Send and Withdraw are NOT rows here (concept, 2026-11-29):
-     Send stays reachable from the home page as before. No Logout,
-     no Password reset, no Logs on this page. #}
+  {# The wallet options list: five rounded rows, every one landing
+     on a real page. Nothing here is a dead end. Import was
+     removed 2026-11-29 by the owner's order (no multi-wallet
+     import): no Import row, no /wallet/import page. ALL wallets
+     was removed the same day the same way: no ALL wallets row, no
+     /wallet/all page. The Pump.fun trading wallet row was removed
+     the same day too (a duplicate of Import, per the owner): no
+     Pump.fun row, no /wallet/pumpfun page. Send and Withdraw are
+     NOT rows here (concept, 2026-11-29): Send stays reachable
+     from the home page as before. No Logout, no Password reset,
+     no Logs on this page. #}
+  {# Balance window (2026-11-29, owner): small, ABOVE the options
+     list — header, then the balance, then the chart and the five
+     rows dropped down below it. ONLY the live SOL balance with its
+     USD conversion, the gold fox beside it. The "SOL Balance"
+     label and the big SOL amount are RED; the USD conversion
+     stays gold. (v43 FINAL: no SE / SolEntry wordmark here — the
+     fox mascot stays next to the balance.) No other stats here: no
+     portfolio value, no trades left, no $GATE balance. Stale or
+     unavailable reads "no data", never a frozen number. #}
+  <div class="card wallet-balance" id="wallet-balance">
+    <img src="{{ url_for('static', filename='fox-gold-480.jpg') }}" alt="SolEntry fox logo" class="fox-logo">
+    <div class="wallet-balance-text">
+      <p class="wallet-balance-label">SOL Balance</p>
+      <p class="wallet-balance-amount">{% if real_sol is not none %}<span class="wallet-balance-sol">{{ "%.4f"|format(real_sol) }} SOL</span>{% if sol_price_usd %} <span class="wallet-balance-usd">(≈ ${{ "%.2f"|format(real_sol * sol_price_usd) }} USD)</span>{% else %} <span class="wallet-balance-usd">(≈ no data)</span>{% endif %}{% else %}no data{% endif %}</p>
+    </div>
+  </div>
+  {# P&L chart (2026-11-29, owner): BIG candlestick chart with the
+     closing-price line overlaid, between the balance window and
+     the options list. Data is the recorded portfolio history only
+     (portfolio_snapshots, the same source as the home page chart)
+     — the chart starts empty and never backfills fake history.
+     Real mode: the on-chain SOL balance over time, axis in SOL
+     (top = highest, bottom = lowest in the period shown). The P&L
+     figure is the 24h change from the same recorded snapshots
+     (pnl.change_24h on on-chain SOL balances). The period buttons
+     re-render the chart for 1 hour / 1 day / 1 week / 1 month;
+     default 1 day. A period with no history says so plainly. #}
+  <div class="card wallet-pnl-chart" id="wallet-pnl-chart">
+    <h2>Profit &amp; loss</h2>
+    {# Period buttons (2026-11-29, owner): SMALL little buttons,
+       inside the chart, underneath the title line and beside the
+       profit figure in the left corner — small enough to fit
+       without covering anything up. #}
+    <div class="wallet-pnl-head">
+      <p class="wallet-pnl-figure">{% if change_24h %}<span class="wallet-pnl-value">{{ "+" if change_24h.delta >= 0 else "-" }}{{ "%.4f"|format(change_24h.delta|abs) }} SOL</span> <span class="wallet-pnl-pct">({{ "+" if change_24h.pct >= 0 else "" }}{{ "%.2f"|format(change_24h.pct) }}%)</span> in the last 24 hours{% else %}<span class="muted">No P&amp;L yet — not enough recorded history.</span>{% endif %}</p>
+      <div class="wallet-chart-ranges" role="group" aria-label="Chart period">
+        {% for key, label in pnl_range_labels.items() %}
+        <a class="wallet-range-btn{{ ' active' if key == pnl_range else '' }}" href="{{ url_for('wallet_details', range=key) }}" aria-label="{{ {'1h': '1 hour', '1d': '1 day', '1w': '1 week', '1mo': '1 month'}[key] }}">{{ label }}</a>
+        {% endfor %}
+      </div>
+    </div>
+    <div class="wallet-chart-wrap">
+      {% if portfolio_overlay_svg %}{{ portfolio_overlay_svg|safe }}
+      {% elif not portfolio_has_data %}<p class="muted small">No chart history yet — your P&amp;L chart builds as the app runs. Nothing is drawn until real snapshots are recorded.</p>
+      {% else %}<p class="muted small">Not enough history yet for candles in this range — snapshots build as the app runs.</p>
+      {% endif %}
+    </div>
+    <p class="muted small">{% if pnl_24h_low is not none %}24h low {{ "%.4f"|format(pnl_24h_low) }} SOL · 24h high {{ "%.4f"|format(pnl_24h_high) }} SOL{% else %}No snapshots in the last 24 hours yet.{% endif %}</p>
+  </div>
   <nav class="wallet-option-list" aria-label="Wallet options">
     <a class="wallet-option-row" href="#deposit">
       <span class="wallet-option-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2z"/><path d="M2 10h20"/></svg></span>
@@ -53,11 +103,6 @@
       <span class="wallet-option-text"><b>Private key</b><small>View and export your private key securely</small></span>
       <span class="wallet-option-chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span>
     </a>
-    <a class="wallet-option-row" href="{{ url_for('wallet_pumpfun') }}">
-      <span class="wallet-option-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg></span>
-      <span class="wallet-option-text"><b>Pump.fun trading wallet</b><small>Open pump.fun trading wallet management</small></span>
-      <span class="wallet-option-chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span>
-    </a>
     <a class="wallet-option-row" href="#send-history">
       <span class="wallet-option-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></span>
       <span class="wallet-option-text"><b>Send history</b><small>View past transactions and transfers</small></span>
@@ -65,7 +110,9 @@
     </a>
   </nav>
 
-  <div class="page-scroll-panel">
+  {# The two cards below flow on the page — no internal scroll
+     panel (removed 2026-11-29 by the owner's order: the
+     scrollable window below Send history is gone). #}
   <div class="card" id="deposit">
     <h2>Deposit</h2>
     <p>Send SOL to this address to fund your app wallet. This is <strong>your own app wallet</strong> — separate from any personal Phantom wallet.</p>
@@ -86,7 +133,11 @@
     </table>
     {% else %}<p class="muted">No sends yet.</p>{% endif %}
   </div>
-  </div>
+  {# Support button (2026-11-29, owner): gold button at the VERY
+     BOTTOM of the page, below the Send history row. Plain
+     href="/support" on purpose (not url_for): the page ships
+     with the Settings build and is live as of 5434760e. #}
+  <a class="btn wallet-support-btn" href="/support"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg><span>Support — Get help from the SolEntry team</span></a>
   {% endif %}
 </div>
 {% endblock %}

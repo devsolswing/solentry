@@ -2994,6 +2994,14 @@ def register_routes(app: Flask) -> None:
         _candles = candles_mod.build_candles(_tick_points, _interval)
         portfolio_candles_svg = candles_mod.candles_svg(_candles)
         portfolio_line_svg = candles_mod.line_svg(_candles)
+        # Page 13 P&L chart (2026-11-29, owner): the SAME candles
+        # with the closing-price line drawn OVER them in one SVG.
+        # Real mode is SOL (4 decimals — a 2-decimal SOL axis would
+        # round a 0.0250 SOL wallet to 0.03); paper mode is USD.
+        portfolio_overlay_svg = candles_mod.overlay_svg(
+            _candles, height=260,
+            unit="SOL " if mode == "devnet" else "$",
+            decimals=4 if mode == "devnet" else 2)
         activity = _activity_for_mode(db, user["id"], mode)
         signing_bot = signing_bot_mod.get_signing_bot(db, user["id"])
         trenches_rows, trenches_error = (
@@ -3047,6 +3055,7 @@ def register_routes(app: Flask) -> None:
                 "portfolio_has_data": portfolio_has_data,
                 "portfolio_candles_svg": portfolio_candles_svg,
                 "portfolio_line_svg": portfolio_line_svg,
+                "portfolio_overlay_svg": portfolio_overlay_svg,
                 "portfolio_candles_count": len(_candles),
                 "portfolio_chart_interval": _interval,
                 "home_range_labels": pnl_mod.HOME_RANGE_LABELS,
@@ -4504,12 +4513,24 @@ def register_routes(app: Flask) -> None:
     def wallet_details():
         """The wallet itself: deposit / send / withdraw / platform
         wallets in real mode, the paper balance in paper mode. The
-        portfolio home lives on /wallet. One screen: the cards live
-        in a fixed-height panel that scrolls internally; the page
-        itself never scrolls."""
+        portfolio home lives on /wallet. One screen: the cards
+        flow on the page (the old fixed-height internal scroll
+        panel was removed 2026-11-29 by the owner's order), with
+        the live SOL balance window above the options list and a
+        BIG P&L chart (candles + closing-price line overlaid, from
+        the recorded portfolio snapshots only) between the balance
+        window and the list. The chart period comes from ?range=
+        (1h / 1d / 1w / 1mo, default 1d); an unknown range falls
+        back to 1d, never to invented data."""
         user = _current_user(app)
         db = _db(app)
-        data = _dashboard_data(app, user, include_trenches=False)
+        pnl_range = request.args.get("range") or "1d"
+        if pnl_range not in ("1h", "1d", "1w", "1mo"):
+            pnl_range = "1d"
+        pnl_range_labels = {"1h": "1H", "1d": "1D", "1w": "1W",
+                            "1mo": "1M"}
+        data = _dashboard_data(app, user, include_trenches=False,
+                               chart_range=pnl_range)
         mode = data["mode"]
         if mode == "paper":
             # Paper mode: the paper balance only. The real wallet,
@@ -4517,7 +4538,9 @@ def register_routes(app: Flask) -> None:
             # — switch mode in the HUD to see them.
             return render_template(
                 "wallet_detail.html", **data, intents=[],
-                pumpfun_wallet="")
+                pumpfun_wallet="", pnl_range=pnl_range,
+                pnl_range_labels=pnl_range_labels,
+                pnl_24h_low=None, pnl_24h_high=None)
         pumpfun_wallet = db.execute(
             "SELECT pumpfun_wallet FROM users WHERE id = ?",
             (user["id"],)).fetchone()["pumpfun_wallet"]
@@ -4537,46 +4560,23 @@ def register_routes(app: Flask) -> None:
             else:
                 item["display_amount"] = "%.4f" % lamports_to_sol(
                     item["amount_lamports"])
+        # 24h low/high for the chart caption: the lowest and
+        # highest recorded on-chain SOL balance in the last 24
+        # hours, from the same recorded snapshots the chart draws
+        # — glitch-filtered like the chart, never invented. None
+        # when there is no snapshot in the last 24 hours.
+        _day_points = pnl_mod.sane_points(
+            pnl_mod.chart_points_real(db, user["id"], "1d")[0])
+        _day_values = [float(p["total_value_usd"])
+                       for p in _day_points]
+        pnl_24h_low = min(_day_values) if _day_values else None
+        pnl_24h_high = max(_day_values) if _day_values else None
         return render_template(
             "wallet_detail.html", **data, intents=intents,
-            pumpfun_wallet=pumpfun_wallet)
+            pumpfun_wallet=pumpfun_wallet, pnl_range=pnl_range,
+            pnl_range_labels=pnl_range_labels,
+            pnl_24h_low=pnl_24h_low, pnl_24h_high=pnl_24h_high)
 
-    def _linked_wallets(db, user_id):
-        """Wallets this user linked by public address, oldest first."""
-        return db.execute(
-            "SELECT id, name, address, created_at FROM linked_wallets "
-            "WHERE user_id = ? ORDER BY id ASC", (user_id,)).fetchall()
-
-
-    @app.route("/wallet/pumpfun")
-    @login_required
-    def wallet_pumpfun():
-        """Pump.fun trading wallet (Page 13 row 7): the house of the
-        pump.fun wallet — the linked address trading on pump.fun
-        uses, with copy, what it is, and how to change it. The text
-        is the Page 13 card's explanation, moved here, not new
-        claims."""
-        user = _current_user(app)
-        db = _db(app)
-        data = _dashboard_data(app, user, include_trenches=False)
-        if data["mode"] == "paper":
-            flash("Your real wallets live in Real trading — switch "
-                  "mode to see them.")
-            return redirect(url_for("wallet_details"))
-        pumpfun_wallet = db.execute(
-            "SELECT pumpfun_wallet FROM users WHERE id = ?",
-            (user["id"],)).fetchone()["pumpfun_wallet"]
-        linked_name = None
-        if pumpfun_wallet != data["wallet"]["pubkey"]:
-            row = db.execute(
-                "SELECT name FROM linked_wallets WHERE user_id = ? "
-                "AND address = ?", (user["id"], pumpfun_wallet)
-                ).fetchone()
-            linked_name = row["name"] if row else None
-        return render_template(
-            "wallet_pumpfun.html", **data,
-            pumpfun_wallet=pumpfun_wallet,
-            linked_name=linked_name)
 
     @app.route("/wallet/reclaim")
     @login_required

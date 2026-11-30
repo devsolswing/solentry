@@ -485,7 +485,10 @@ class TestBotsPage(UiBase):
         self.assertIn("fit-screen", html)
         css = open("tradingbot/static/style.css").read()
         self.assertIn(".bot-carousel", css)
-        self.assertIn(".page-scroll-panel", css)
+        # The Page 13 scroll panel is gone (removed 2026-11-29 by
+        # the owner's order) — the balance window took its place.
+        self.assertNotIn(".page-scroll-panel", css)
+        self.assertIn(".wallet-balance", css)
 
 
 class TestTrenchesPage(UiBase):
@@ -568,15 +571,18 @@ class TestWalletDetails(UiBase):
         # The pump.fun-only rebuild deleted platforms entirely:
         # one wallet (the per-user app wallet) is the pump.fun
         # wallet, so there is no "Platform wallets" section any
-        # more — Deposit, Send history and the Pump.fun trading
-        # wallet stay.
+        # more — Deposit and Send history stay. The Pump.fun
+        # trading wallet ROW was removed 2026-11-29 by the owner's
+        # order (a duplicate of Import): it is gone from the list
+        # and its page is gone too.
         self._choose_mode("devnet")
         html = self._html("/wallet/details")
         self.assertIn("Deposit", html)
         self.assertNotIn("Platform wallets", html)
         self.assertNotIn("/platforms/", html)
         self.assertIn("Send history", html)
-        self.assertIn("Pump.fun trading wallet", html)
+        self.assertNotIn("Pump.fun trading wallet", html)
+        self.assertNotIn("/wallet/pumpfun", html)
 
     def test_home_keeps_flag_but_not_wallet_sections(self):
         self._choose_mode("devnet")
@@ -587,14 +593,15 @@ class TestWalletDetails(UiBase):
 
     def test_details_same_theme_as_home_compact(self):
         # Wallet page redesign (owner, 2026-11-24 ~17:25 MST):
-        # same black/gold theme as the new home page, laid out
-        # COMPACT — dense, fits the screen. Clean gold headings
-        # (no emoji), compact wallet-page scope. Page 13 concept
+        # same black/gold theme as the new home page. Clean gold
+        # headings (no emoji), wallet-page scope. Page 13 concept
         # (2026-11-29) replaced the old header: no "Your wallet"
         # title, no Dogewifhat door art, no fuel row, no mode
-        # banner — the header is the fox + motto and the page is
-        # the eight-row options list. The topbar stays on this
-        # page (the mini-logo deletion was home-only).
+        # banner — the header is the fox + motto, the balance
+        # window sits above the five-row options list, and the
+        # layout is roomy (dropped down, bigger rows and text).
+        # The topbar stays on this page (the mini-logo deletion
+        # was home-only).
         for mode in ("paper", "devnet"):
             self._choose_mode(mode)
             html = self._html("/wallet/details")
@@ -608,7 +615,7 @@ class TestWalletDetails(UiBase):
             self.assertNotIn("mode-banner", html)
             self.assertNotIn("Your wallet", html)
             if mode == "devnet":
-                # The eight-row list is Real-only; paper shows the
+                # The five-row list is Real-only; paper shows the
                 # paper balance card and nothing else.
                 self.assertIn("wallet-option-list", html)
             else:

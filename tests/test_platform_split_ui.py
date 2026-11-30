@@ -302,7 +302,10 @@ class TestModeSeparation(SplitBase):
         self.assertIn("Send history", details)
         # One wallet for the whole app: the pump.fun trading
         # wallet is the app wallet — no "Platform wallets" card.
-        self.assertIn("Pump.fun trading wallet", details)
+        # The "Pump.fun trading wallet" ROW itself was removed
+        # 2026-11-29 by the owner's order (a duplicate of Import);
+        # the one wallet now shows as the deposit address below.
+        self.assertNotIn("Pump.fun trading wallet", details)
         self.assertIn(self.wallet_pubkey, details)
         self.assertNotIn("Platform wallets", details)
 
@@ -343,7 +346,10 @@ class TestSingleWallet(SplitBase):
     def test_one_wallet_for_the_whole_app(self):
         self._choose_mode("devnet")
         html = self._html("/wallet/details")
-        self.assertIn("Pump.fun trading wallet", html)
+        # The "Pump.fun trading wallet" row was removed 2026-11-29
+        # by the owner's order (a duplicate of Import) — the one
+        # wallet now shows as the deposit address on the page.
+        self.assertNotIn("Pump.fun trading wallet", html)
         self.assertIn(self.wallet_pubkey, html)
         self.assertNotIn("Platform wallets", html)
         self.assertNotIn("platform_wallets", html)
