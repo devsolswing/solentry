@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Burn token — SolEntry{% endblock %}
+{% block content %}
+<div class="card narrow">
+  <h1>Burn token</h1>
+  <p class="muted">Type a token's mint address and this burns the whole holding to the incinerator, then closes the token account. Only holdings worth $0.00 can be burned — anything worth more is refused, and a token the value check cannot verify is never burned. This cannot be undone.</p>
+
+  {% if mode != "devnet" %}
+  <p><strong>Preview only.</strong> You are in {{ mode_label }} — burning runs on your real wallet. This page checks what would burn; switch to Real trading to run it.</p>
+  {% endif %}
+
+  {% if error %}
+  <p><strong>{{ error }}</strong></p>
+  {% endif %}
+
+  <form method="post" action="{{ url_for('wallet_burn_check') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="burn-mint">Token mint address</label>
+    <input id="burn-mint" name="mint" type="text" value="{{ mint_typed }}" placeholder="Paste the token's mint address" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <button class="btn big" type="submit">Check this token</button>
+  </form>
+
+  {% if checked %}
+  <h2>Ready to burn</h2>
+  <p>Token: <code>{{ checked["mint"] }}</code></p>
+  <p>Amount: <b>{{ checked["display_amount"] }}</b></p>
+  <p>Verified value: <b>${{ "%.2f"|format(checked["verified_value_usd"]) }}</b> (checked twice — live price against a fresh chain read)</p>
+  <p>Rent back: {{ "%.5f"|format(checked["rent_lamports"] / 1000000000) }} SOL</p>
+  {% if checked["incinerator_ata_rent"] %}
+  <p class="muted">Less incinerator account rent: −{{ "%.5f"|format(checked["incinerator_ata_rent"] / 1000000000) }} SOL (the first burn of a coin needs its incinerator account created)</p>
+  {% endif %}
+  <p class="muted">Less network fee (est.): −0.000005 SOL</p>
+  <p><b>Net into your wallet: {{ "%.5f"|format(checked["net_lamports"] / 1000000000) }} SOL</b></p>
+  {% if mode == "devnet" %}
+  <p class="muted">This burns the full balance above to the incinerator and closes the account. This cannot be undone.</p>
+  <form method="post" action="{{ url_for('wallet_burn_confirm') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="mint" value="{{ checked["mint"] }}">
+    <input type="hidden" name="account" value="{{ checked["account"] }}">
+    <input type="hidden" name="amount" value="{{ checked["amount"] }}">
+    <button class="btn big" type="submit">Burn {{ checked["display_amount"] }} now</button>
+  </form>
+  {% else %}
+  <p class="muted">Switch to Real trading to run this burn — this is a preview only.</p>
+  {% endif %}
+  {% endif %}
+
+  <p><a href="{{ url_for('wallet_details') }}">← Back to wallet</a></p>
+</div>
+{% endblock %}

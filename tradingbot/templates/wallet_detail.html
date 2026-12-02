@@ -20,7 +20,7 @@
     <p class="muted small">Paper trading is fake money. Your real wallet and send history live in Real trading — switch mode in the topbar above to see them.</p>
   </div>
   {% else %}
-  {# The wallet options list: five rounded rows, every one landing
+  {# The wallet options list: six rounded rows, every one landing
      on a real page. Nothing here is a dead end. Import was
      removed 2026-11-29 by the owner's order (no multi-wallet
      import): no Import row, no /wallet/import page. ALL wallets
@@ -33,7 +33,7 @@
      no Logs on this page. #}
   {# Balance window (2026-11-29, owner): small, ABOVE the options
      list — balance first (the header is gone, 2026-11-30), then
-     the chart and the five rows dropped down below it. ONLY the
+     the chart and the six rows dropped down below it. ONLY the
      live SOL balance with its USD conversion, the gold fox beside
      it. The "SOL Balance"
      label and the big SOL amount are RED; the USD conversion
@@ -109,6 +109,11 @@
       <span class="wallet-option-text"><b>Send history</b><small>View past transactions and transfers</small></span>
       <span class="wallet-option-chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span>
     </a>
+    <a class="wallet-option-row" href="{{ url_for('wallet_burn') }}">
+      <span class="wallet-option-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg></span>
+      <span class="wallet-option-text"><b>Burn Token</b><small>Burn a $0.00 token from your wallet</small></span>
+      <span class="wallet-option-chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span>
+    </a>
   </nav>
   {# Everything below the rows REMOVED 2026-11-30 by the owner's
      order ("list only the options... nothing below it"): the
@@ -118,7 +123,9 @@
      pages (/wallet/deposit and /wallet/send-history) — the two
      rows above link to them. Support needs no new page: it
      already has a home at /support, reachable from the Settings
-     row. The page now ends at the five rows, Send history last. #}
+     row. The page now ends at the six rows, Burn Token last
+     (added 2026-12-01 by the owner's order — a standalone
+     option, completely separate from Reclaim rent). #}
   {% endif %}
 </div>
 {% endblock %}

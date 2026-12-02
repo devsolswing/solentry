@@ -763,6 +763,154 @@ def _snapshot_price_map(app, user_id: int) -> dict:
     return out
 
 
+# Burn Token (2026-12-01, owner): how far apart two independent
+# price reads may be and still count as the same value. 5% is the
+# same disagreement threshold the Watchdog breaker uses for
+# feed-vs-chain — a wider gap means one of the reads is wrong.
+BURN_VALUE_TOLERANCE = 0.05
+
+
+def _verify_burn_value(app, mint: str):
+    """Double-checked USD price for a burn candidate, or
+    (None, reason) when the value is not verified. Two reads from
+    the single price source, checked against each other at the
+    moment of the check: the live feed's fresh tick (if the stream
+    has one for this mint — live_price is None when there is no
+    fresh tick, never a stale number) and one fresh direct chain
+    read of the bonding curve. Rules, all fail-closed:
+
+    - No chain read (RPC down, no SOL rate, curve unreadable) ->
+      refuse: the value cannot be double-checked right now.
+    - Feed tick present but disagreeing with the chain read by
+      more than BURN_VALUE_TOLERANCE -> refuse: one of the reads
+      is wrong.
+    - Feed tick absent: the chain read is verified by a second
+      fresh chain read — the two must agree within tolerance, so
+      a transient bad read cannot pass as the value.
+    - Either read <= 0 -> refuse: 0 is not a price.
+
+    Returns (price_usd, None) with price_usd the fresh chain
+    read (ground truth at check time), or (None, plain reason).
+    Never raises."""
+    feed = app.config.get("LIVE_FEED") if app is not None else None
+    feed_price = None
+    if feed is not None:
+        try:
+            feed_price = feed.live_price(mint)
+        except Exception:
+            feed_price = None
+    try:
+        chain_price = _chain_prices_for_mints(app, [mint]).get(mint)
+    except Exception:
+        chain_price = None
+    if chain_price is None or chain_price <= 0:
+        return None, ("Could not check this token's value on the "
+                      "network right now — try again.")
+    if feed_price is not None:
+        if feed_price <= 0:
+            return None, ("Could not check this token's value "
+                          "right now — try again.")
+        if abs(feed_price - chain_price) > (
+                BURN_VALUE_TOLERANCE * chain_price):
+            return None, ("The price check disagreed with itself "
+                          "— the live price and the chain read do "
+                          "not match, so nothing was burned. Try "
+                          "again.")
+        return float(chain_price), None
+    try:
+        confirm_price = _chain_prices_for_mints(
+            app, [mint]).get(mint)
+    except Exception:
+        confirm_price = None
+    if confirm_price is None or confirm_price <= 0:
+        return None, ("Could not check this token's value on the "
+                      "network right now — try again.")
+    if abs(confirm_price - chain_price) > (
+            BURN_VALUE_TOLERANCE * chain_price):
+        return None, ("The price check disagreed with itself — "
+                      "two chain reads do not match, so nothing "
+                      "was burned. Try again.")
+    return float(chain_price), None
+
+
+def _burn_candidate(app, wallet_pubkey: str, mint: str):
+    """Verify one typed mint for burning. Returns (item, None) or
+    (None, plain reason). Checks, in order:
+
+    1. The typed text is a valid token address.
+    2. The wallet holds that mint, with a balance above zero
+       (a zero balance has nothing to burn — closing that empty
+       account is Reclaim rent's job).
+    3. The value is double-checked (see _verify_burn_value).
+    4. The value is $0.00 — under rent_reclaim.ZERO_VALUE_USD.
+       Anything worth more is refused, showing its value.
+    5. The fresh reclaim plan still lists this exact mint for
+       burning with the same account and amount — so the
+       incinerator account, rents and net come from the same
+       engine that executes the burn, and anything that changed
+       since the check is refused instead of executed.
+
+    The returned item is the plan_reclaim burn item with the
+    double-checked price/value attached
+    (verified_price_usd / verified_value_usd). Never raises: an
+    RPC failure is a refusal, not a 500."""
+    mint = (mint or "").strip()
+    if not is_valid_address(mint):
+        return None, ("That is not a token address — paste the "
+                      "token's mint address (the long string of "
+                      "letters and numbers).")
+    try:
+        client = rpc_client_for_url(_cfg(app), _cfg(app).rpc_url)
+    except Exception:
+        return None, ("Could not check your wallet on the network "
+                      "right now — try again.")
+    try:
+        accounts = rent_reclaim_mod.list_token_accounts(
+            client, wallet_pubkey)
+    except rent_reclaim_mod.ReclaimRefusal as exc:
+        return None, str(exc)
+    held = [a for a in accounts if a["mint"] == mint]
+    if not held:
+        return None, "Your wallet does not hold that token."
+    if held[0]["amount"] <= 0:
+        return None, ("That token's balance is zero — nothing to "
+                      "burn. An empty account can be closed from "
+                      "Reclaim rent.")
+    price, reason = _verify_burn_value(app, mint)
+    if price is None:
+        return None, reason
+    decimals = held[0]["decimals"]
+    ui_amount = held[0]["amount"] / (10 ** decimals) \
+        if decimals else float(held[0]["amount"])
+    value_usd = ui_amount * price
+    if value_usd >= rent_reclaim_mod.ZERO_VALUE_USD:
+        return None, (f"That token is worth ${value_usd:.2f} — "
+                      "Burn Token only burns $0.00 holdings.")
+    try:
+        plan = rent_reclaim_mod.plan_reclaim(
+            client, wallet_pubkey,
+            lambda m: _chain_prices_for_mints(app, [m]).get(m))
+    except rent_reclaim_mod.ReclaimRefusal as exc:
+        return None, str(exc)
+    for item in plan["burn"]:
+        if item["mint"] == mint and item["amount"] == held[0]["amount"]:
+            item["verified_price_usd"] = price
+            item["verified_value_usd"] = value_usd
+            # Honest net for this one burn: the rent back, less
+            # the incinerator account's rent when it must be
+            # created first (the first burn of a coin nets ~0),
+            # less the one network fee.
+            item["net_lamports"] = (
+                item["rent_lamports"] - item["incinerator_ata_rent"]
+                - rent_reclaim_mod.TX_FEE_LAMPORTS)
+            return item, None
+    if any(s["mint"] == mint for s in plan["skipped_unpriced"]):
+        return None, ("Could not price that token right now — "
+                      "try again.")
+    return None, ("That token is no longer worth $0.00 — the "
+                  "wallet changed since the check. Try again.")
+
+
 def _coin_rows(db, user_id: int, mode: str, prices: dict,
                feed=None, app=None) -> list:
     """The coins list: ONLY the coins the user holds in the ACTIVE
@@ -4798,6 +4946,166 @@ def register_routes(app: Flask) -> None:
             flash("Reclaim stopped part-way: " + failed_reason[:200]
                   + (f" — {len(landed)} account(s) already closed."
                      if landed else " Nothing was closed."))
+        return redirect(url_for("wallet_details"))
+
+    @app.route("/wallet/burn")
+    @login_required
+    def wallet_burn():
+        """Burn Token (2026-12-01, owner): a standalone option on
+        the wallet page, completely separate from Reclaim rent —
+        this page never touches the reclaim routes. The user types
+        a token's mint address; the page checks it (see
+        wallet_burn_check) and only a $0.00 holding the wallet
+        actually holds can burn, after a confirm screen. In paper
+        mode the same page is a read-only preview: burning runs
+        on the real wallet only. NOT a trade: no fuel is charged
+        and the fuel gate never applies (see
+        wallet_burn_confirm)."""
+        user = _current_user(app)
+        db = _db(app)
+        mode = _active_mode(db, user["id"])
+        wallet = _wallet(app, user["id"])
+        if not wallet:
+            flash("No app wallet.")
+            return redirect(url_for("wallet_details"))
+        return render_template(
+            "burn_token.html", mode=mode,
+            mode_label=_mode_label(mode, _cfg(app)),
+            wallet_pubkey=wallet["pubkey"], checked=None,
+            error=None, mint_typed="")
+
+    @app.route("/wallet/burn/check", methods=["POST"])
+    @login_required
+    def wallet_burn_check():
+        """Check one typed mint for burning. Nothing moves here —
+        the page only verifies the token and shows the confirm
+        screen (see wallet_burn_confirm). Every refusal is plain
+        and fail-closed: not an address, not held, zero balance,
+        unpriced, price disagreement, or worth more than $0.00."""
+        _csrf_check()
+        user = _current_user(app)
+        db = _db(app)
+        mode = _active_mode(db, user["id"])
+        wallet = _wallet(app, user["id"])
+        if not wallet:
+            flash("No app wallet.")
+            return redirect(url_for("wallet_details"))
+        mint = (request.form.get("mint") or "").strip()
+        item, error = _burn_candidate(app, wallet["pubkey"], mint)
+        return render_template(
+            "burn_token.html", mode=mode,
+            mode_label=_mode_label(mode, _cfg(app)),
+            wallet_pubkey=wallet["pubkey"], checked=item,
+            error=error, mint_typed=mint)
+
+    @app.route("/wallet/burn/confirm", methods=["POST"])
+    @login_required
+    def wallet_burn_confirm():
+        """Execute a confirmed burn. The confirm is a gate, not a
+        formality: the candidate is re-verified fresh from the
+        chain and only burns when the same account still holds the
+        same amount and the value is still $0.00 with a
+        double-checked price. Anything that changed since the
+        check is refused, never executed. The transaction is
+        signed first (seed wiped the moment signing is done,
+        before anything is sent), then sent and confirmed — the
+        same flow as reclaim. NOT a trade: no fuel is consumed
+        and enforce_fuel_gate is never called here. The burned
+        holding leaves real_holdings so the coins list no longer
+        shows it."""
+        _csrf_check()
+        user = _current_user(app)
+        db = _db(app)
+        mode = _active_mode(db, user["id"])
+        if mode != "devnet":
+            # Paper mode is a preview only: burning runs on the
+            # real wallet, never on paper.
+            flash("Burning runs on your real wallet — this was a "
+                  "preview only. Switch to Real trading to run it.")
+            return redirect(url_for("wallet_burn"))
+        wallet = _wallet(app, user["id"])
+        if not wallet:
+            flash("No app wallet.")
+            return redirect(url_for("wallet_details"))
+        mint = (request.form.get("mint") or "").strip()
+        account = (request.form.get("account") or "").strip()
+        try:
+            amount = int(request.form.get("amount") or "")
+        except (TypeError, ValueError):
+            amount = -1
+        if not mint or not account or amount < 0:
+            flash("Nothing was confirmed to burn.")
+            return redirect(url_for("wallet_burn"))
+        item, error = _burn_candidate(app, wallet["pubkey"], mint)
+        if item is None:
+            flash(error or "That token cannot be burned right now.")
+            return redirect(url_for("wallet_burn"))
+        if item["account"] != account or item["amount"] != amount:
+            flash("That token changed since the check — review it "
+                  "again before burning.")
+            return redirect(url_for("wallet_burn"))
+        chunks = rent_reclaim_mod.build_reclaim_transactions(
+            [item], wallet["pubkey"])
+        client = rpc_client_for_url(_cfg(app), _cfg(app).rpc_url)
+        try:
+            sol_balance = client.get_balance_lamports(wallet["pubkey"])
+        except Exception:
+            flash("Could not check your SOL balance right now — "
+                  "try again.")
+            return redirect(url_for("wallet_burn"))
+        if sol_balance < len(chunks) * rent_reclaim_mod.TX_FEE_LAMPORTS:
+            flash("Not enough SOL for the network fee.")
+            return redirect(url_for("wallet_burn"))
+        signed = []
+        try:
+            # The key is decrypted into a mutable buffer, used for
+            # signing only, and wiped IN PLACE the moment signing
+            # is done — before any transaction is sent, as in the
+            # SOL / token send flows.
+            with temporary_wallet_secret(
+                    _db(app), user["id"],
+                    _cfg(app).encryption_key) as secret:
+                if secret is None:
+                    raise ValueError("No app wallet.")
+                seed = bytearray(secret[:32])
+                try:
+                    for instructions in chunks:
+                        blockhash = client.get_latest_blockhash()
+                        signed.append(rent_reclaim_mod.sign_reclaim(
+                            seed, wallet["pubkey"], instructions,
+                            blockhash))
+                finally:
+                    wipe_secret(seed)
+        except Exception as exc:
+            flash("Burn failed: " + str(exc)[:200])
+            return redirect(url_for("wallet_burn"))
+        landed_sigs = []
+        failed_reason = None
+        for signed_b64, signature in signed:
+            tx_sig, reason = send_and_confirm(
+                client, signed_b64, signature)
+            if tx_sig is None:
+                failed_reason = reason or "transaction not confirmed"
+                break
+            landed_sigs.append(tx_sig)
+        if not landed_sigs:
+            flash("Burn failed: " + (failed_reason or
+                                      "transaction not confirmed"))
+            return redirect(url_for("wallet_burn"))
+        net_sol = lamports_to_sol(item["net_lamports"])
+        _remove_real_holding(db, user["id"], mint,
+                             item["ui_amount"])
+        _log(app, user["id"], "burn_token",
+             f"Burned {item['display_amount']} of {mint[:8]}… "
+             f"(${item['verified_value_usd']:.2f}) to the "
+             f"incinerator and closed the account. Net "
+             f"{net_sol:.5f} SOL into the wallet. Signature: "
+             f"{landed_sigs[0][:12]}.",
+             "real")
+        flash(f"Burned {item['display_amount']} of {mint[:8]}… "
+              f"— net {net_sol:.5f} SOL into your wallet.")
+        if failed_reason is not None:
+            flash("Burn stopped part-way: " + failed_reason[:200])
         return redirect(url_for("wallet_details"))
 
     @app.route("/trenches")
