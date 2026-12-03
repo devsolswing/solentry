@@ -124,6 +124,35 @@ def bot_wl_summary(db: sqlite3.Connection, bot_id: int) -> dict:
     }
 
 
+def bot_24h_pnl(db: sqlite3.Connection, bot_id: int,
+                sol_price_usd: float | None) -> dict:
+    """Realized 24h P&L for one bot, in SOL, from its closed sells.
+
+    The P&L itself is the ledger's pnl_usd — on real sells that
+    figure is computed from the EXECUTED on-chain SOL amounts
+    (proceeds minus executed cost basis; see silent_loop), never
+    from a mark price; paper rows are simulated ledger math
+    (paper has no chain). It is converted to SOL at the live SOL
+    price only for display. Returns {"sol": float|None, "trades":
+    int}: "trades" is the closed sells in the last 24h; "sol" is
+    None when there are none, or when no live SOL price exists —
+    a stale price is "no data", never a converted guess."""
+    from datetime import datetime, timedelta, timezone
+    since = (datetime.now(timezone.utc) - timedelta(hours=24)).strftime(
+        "%Y-%m-%dT%H:%M:%SZ")
+    rows = db.execute(
+        "SELECT pnl_usd FROM trade_ledger WHERE bot_id = ? "
+        "AND side = 'sell' AND pnl_usd IS NOT NULL "
+        "AND created_at >= ?", (bot_id, since)).fetchall()
+    trades = len(rows)
+    if trades == 0:
+        return {"sol": None, "trades": 0}
+    if sol_price_usd is None or sol_price_usd <= 0:
+        return {"sol": None, "trades": trades}
+    net_usd = sum(float(r["pnl_usd"]) for r in rows)
+    return {"sol": net_usd / sol_price_usd, "trades": trades}
+
+
 def kind_wl_summary(db: sqlite3.Connection, category: str,
                     mode: str | None = None) -> dict:
     """Site-wide wins, losses, win rate and net P&L for one preset

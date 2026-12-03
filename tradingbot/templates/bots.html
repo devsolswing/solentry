@@ -3,11 +3,25 @@
 {% block body_class %}fit-screen{% endblock %}
 {% block content %}
 <div class="home-screen bots-screen">
-  <div class="home-top">
+  {# Concept v5 header (2026-12-01, owner): the official gold fox
+     + SolEntry + a live Trades Left chip. The chip reads the
+     ledger-truth fuel count (gate_fuel_trades_left from the
+     context processor); paper mode shows "free ~ ∞", and "—"
+     when the fuel cannot be read — never a guess. Logs stays in
+     the header (the page's only route to the Logs page); the
+     Wallet icon is gone — the bottom nav already goes to Wallet.
+     The back button stays (going back makes sense here — only
+     the home screen loses the X). The fox is the repo's official
+     gold fox (fox-gold-480.jpg); no new image was added. #}
+  <div class="home-top bots-header">
     <button class="icon-btn" type="button" data-go-back data-fallback="/wallet" aria-label="Back">✕</button>
+    <span class="bots-header-brand">
+      <img src="{{ url_for('static', filename='fox-gold-480.jpg') }}" alt="SolEntry fox logo" class="fox-logo bots-header-fox">
+      <span class="bots-header-name">SolEntry</span>
+    </span>
     <span class="home-top-right">
+      <span class="trades-left-chip" data-trades-left-chip>{% if mode == 'paper' %}Trades Left: free ~ ∞{% elif gate_fuel_trades_left is not none %}Trades Left: {{ gate_fuel_trades_left }}{% else %}Trades Left: —{% endif %}</span>
       <a class="btn ghost small" href="{{ url_for('dashboard') }}#activity">Logs</a>
-      <a class="icon-btn" href="{{ url_for('wallet_details') }}" aria-label="Wallet">💰</a>
     </span>
   </div>
 
@@ -17,14 +31,23 @@
   </p>
   {% if mode != 'paper' and portfolio_usd is not none %}<p class="muted small bots-balance-usd">≈ ${{ "{:,.2f}".format(portfolio_usd) }} USD</p>{% endif %}
 
-  <div class="home-logo bots-logo">
+  {# Concept v5 hero (2026-12-01, owner): the big fox on the
+     left, the big "SolEntry" + "Still on the $GATE?" on the
+     right — one row instead of the old stacked logo + motto,
+     which frees the height the taller stat cards need. Same
+     classes as before (.home-logo, .fox-logo, .home-wordmark,
+     .fox-tagline, .bots-motto), so the existing size rules still
+     apply: the fox stays live size, the wordmark stays solid
+     gold (the gradient renders blank in the phone WebView). #}
+  <div class="home-logo bots-hero">
     <span class="bots-logo-wrap">
     <img src="{{ url_for('static', filename='fox-gold-480.jpg') }}" alt="SolEntry fox logo" class="fox-logo">
     </span>
-    <p class="se-title home-wordmark">Sol<span class="se-entry">Entry</span></p>
+    <span class="bots-hero-text">
+      <span class="se-title home-wordmark">Sol<span class="se-entry">Entry</span></span>
+      <span class="fox-tagline bots-motto">Still on<br>the $GATE?</span>
+    </span>
   </div>
-
-  <p class="fox-tagline bots-motto">Still on<br>the $GATE?</p>
 
   <div class="bot-actions">
     <a class="btn action-btn" href="{{ url_for('bot_create') }}" aria-label="Add a bot">+ Add Bot</a>
@@ -54,6 +77,23 @@
           <span class="bot-id">ID: {{ b.id }}</span>
           <span class="muted small">Created: {{ b.created_at[:16] }}</span>
           <span class="muted small">{{ b.strategy }} · Buy {{ b.buy_size_pct }}% · Stop {{ b.stop_loss_pct }}% · Max {{ b.max_open_trades }}</span>
+          {# Live stats (concept v5, 2026-12-01): W/L + total
+             closed trades from the ledger, realized 24h P&L in
+             SOL. "—" when the bot has no closed trades; "no data"
+             when the 24h P&L cannot be priced (stale SOL price).
+             Total Trades counts closed sells — the same trades
+             the W/L comes from. #}
+          <span class="bot-stats">
+            <span class="bot-stats-left">
+              <span class="bot-stat"><span class="bot-stat-label">W/L Ratio</span> <span class="bot-stat-value">{% if b.wl.wins or b.wl.losses %}{{ b.wl.wins }}W · {{ b.wl.losses }}L{% else %}—{% endif %}</span></span>
+              <span class="bot-stat"><span class="bot-stat-label">Total Trades</span> <span class="bot-stat-value">{{ b.wl.trades }}</span></span>
+              <span class="bot-stat"><span class="bot-stat-label">Silent</span> <span class="bot-stat-value">{% if b.silent %}On{% else %}Off{% endif %}</span></span>
+            </span>
+            <span class="bot-stats-right">
+              <span class="bot-stat-label">PnL (24h)</span>
+              <span class="bot-stat-value">{% if b.pnl_24h.trades == 0 %}—{% elif b.pnl_24h.sol is none %}no data{% else %}{{ "%+.4f"|format(b.pnl_24h.sol) }} SOL{% endif %}</span>
+            </span>
+          </span>
         </span>
         <span class="bot-arrow" aria-hidden="true">›</span>
       </a>

@@ -451,9 +451,13 @@ class TestBotsPage(UiBase):
         self.assertIn("balanced", html)
         self.assertIn("Buy 25.0%", html)
         self.assertIn("Stop 5.0%", html)
-        # No per-bot 24H PNL: the app cannot compute it.
-        self.assertNotIn("24H PNL", html)
-        self.assertNotIn("24H P&amp;L", html)
+        # Per-bot 24h P&L (concept v5, 2026-12-01): the app CAN
+        # compute it now — realized P&L from the trade ledger,
+        # in SOL (see test_bots_page6_v5.py). A bot with no closed
+        # trades in 24h shows "—".
+        self.assertIn("PnL (24h)", html)
+        self.assertIn("W/L Ratio", html)
+        self.assertIn("Total Trades", html)
         # Card taps through to the bot detail page.
         self.assertIn(f'href="/bots/{bot["id"]}"', html)
         # The lower scrolling section is gone (Page 6 rebuild): no

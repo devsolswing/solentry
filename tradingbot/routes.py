@@ -76,8 +76,8 @@ from .home_holdings import (change_pct_from_points, enrich_row,
 # the /api/sparklines endpoint computes points once and derives
 # both the SVG and the % from them, so routes.py no longer calls
 # the wrapper (it still lives in home_holdings.py, used there).
-from .ledger import (bot_wl_summary, kind_wl_summary, recent_trades,
-                     version_wl_summary)
+from .ledger import (bot_24h_pnl, bot_wl_summary, kind_wl_summary,
+                     recent_trades, version_wl_summary)
 from .pit import (current_pit_version, ensure_pit_version_1_0,
                   pit_changelog, pit_version_rules)
 from .rules import (CLYDE_CATEGORY, CLYDE_PRESET_NAME,
@@ -5630,6 +5630,21 @@ def register_routes(app: Flask) -> None:
         # USD approx) — the same data as the homepage, same mode.
         data = _dashboard_data(app, user, include_trenches=False)
         bots = data["bots"]
+        # Per-bot live stats for the Page 6 cards (concept v5,
+        # 2026-12-01): W/L + total closed trades from the ledger
+        # (bot_wl_summary), realized 24h P&L in SOL (bot_24h_pnl).
+        # The rows are sqlite Rows, so copy each to a dict first.
+        # sol_price_usd is the live Helius SOL price from
+        # _dashboard_data; None when the feed is stale, and the
+        # card then shows "no data" instead of a converted guess.
+        _sol_price = data.get("sol_price_usd")
+        bots = [dict(b) for b in bots]
+        for _b in bots:
+            _b["wl"] = bot_wl_summary(_db(app), _b["id"])
+            _b["pnl_24h"] = bot_24h_pnl(_db(app), _b["id"], _sol_price)
+        # The template reads data["bots"] — the dict copies (with
+        # stats) replace the sqlite Rows there.
+        data["bots"] = bots
         memecoin_bots = [b for b in bots
                          if b["category"] == TRENCHES_CATEGORY]
         # The Signer Bot card at the bottom shows what the signing
