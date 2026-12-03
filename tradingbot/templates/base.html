@@ -3,7 +3,34 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{% block title %}SolEntry{% endblock %}</title>
+<title>{% block title %}{{ seo_title }}{% endblock %}</title>
+{# Public SEO (2026-11-27): description / canonical / Open Graph /
+   Twitter cards on every page; JSON-LD on public pages only
+   (seo_json_ld is None on logged-in pages, which also carry
+   noindex via seo_robots). Values come from the context processor
+   (seo.defaults) and public routes override them with page_seo(). #}
+<meta name="description" content="{{ seo_description }}">
+<link rel="canonical" href="{{ seo_canonical }}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="SolEntry">
+<meta property="og:title" content="{{ seo_title }}">
+<meta property="og:description" content="{{ seo_description }}">
+<meta property="og:url" content="{{ seo_canonical }}">
+{# Social preview image: public pages only. Logged-in pages carry
+   noindex and are never shared or crawled, so an og/twitter image
+   there is dead metadata — and it leaks the fox filename into the
+   HTML of pages that must not reference a fox at all (the paper
+   wallet page asserts no "fox-gold-480.jpg" anywhere). Gated on
+   seo_json_ld, the same public-page signal as the JSON-LD line
+   below: public routes set it, defaults() leaves it None behind
+   login. #}
+{% if seo_json_ld %}<meta property="og:image" content="{{ seo_og_image }}">
+<meta name="twitter:image" content="{{ seo_og_image }}">{% endif %}
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="{{ seo_title }}">
+<meta name="twitter:description" content="{{ seo_description }}">
+{% if seo_robots %}<meta name="robots" content="{{ seo_robots }}">{% endif %}
+{% if seo_json_ld %}<script type="application/ld+json">{{ seo_json_ld | tojson }}</script>{% endif %}
 <link rel="stylesheet" href="{{ static_url('style.css') }}">
 {% block extra_head %}{% endblock %}
 {# PWA: Android Chrome offers "Install app"; the app then opens
@@ -102,7 +129,8 @@ if ("serviceWorker" in navigator) {
 {% block footer %}
 {% if not current_user %}
 <footer class="foot">
-  <p>Network: {{ network }} · Paper trading is fake money. Manual real trades need your approval; silent bots trade on their own only when you switch them on, within your limits. Your app wallet's private key never leaves this server.</p>
+  <p>Network: {{ network }} · Paper trading is fake money. Manual real trades need your approval; silent bots trade on their own only when you switch them on, within your limits. Your app wallet's private key is encrypted on this server. You can export it yourself from Settings after entering your password — it is never shown to anyone else.</p>
+  <p>Find SolEntry: <a href="https://x.com/SolEntryDev">@SolEntryDev on X</a> · <a href="https://www.facebook.com/61596316600708">SolEntry Trading Tool on Facebook</a></p>
 </footer>
 {% endif %}
 {% endblock %}

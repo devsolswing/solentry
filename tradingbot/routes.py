@@ -52,6 +52,7 @@ from . import wallet_keys as wallet_keys_mod
 from .page_numbers import page_list, page_number_for
 from . import rate_limit as rate_limit_mod
 from . import rent_reclaim as rent_reclaim_mod
+from . import seo as seo_mod
 from . import signing_bot as signing_bot_mod
 from . import token_send as token_send_mod
 from .charts import (CHART_RANGES, fetch_market_chart,
@@ -1998,7 +1999,13 @@ def register_routes(app: Flask) -> None:
                 # Cloudflare Turnstile site key, or '' when the
                 # challenge is not configured (then no widget renders
                 # and login/signup run without it).
-                "turnstile_site_key": _cfg(app).turnstile_site_key}
+                "turnstile_site_key": _cfg(app).turnstile_site_key,
+                # Public SEO (2026-11-27): title / description /
+                # canonical / Open Graph for every page, JSON-LD on
+                # public pages only, and noindex on every logged-in
+                # page — the app behind login is not for search.
+                # Public routes override these with page_seo().
+                **seo_mod.defaults(request.path, user is not None)}
 
     @app.route("/health")
     def health():
@@ -2033,6 +2040,35 @@ def register_routes(app: Flask) -> None:
         if _current_user(app) is not None:
             return redirect(url_for("wallet"))
         return redirect(url_for("login"))
+
+    # ------------------------------------------------------------------
+    # Public SEO pages (2026-11-27)
+    # ------------------------------------------------------------------
+    # Google can only see what is public — the app behind login is
+    # invisible to search. These pages are the public story: what
+    # SolEntry is (/about), and the official $GATE (/gate). Plain
+    # content pages; they never touch accounts, wallets or trades.
+    @app.route("/about")
+    def about():
+        return render_template("about.html",
+                               **seo_mod.page_seo("about"))
+
+    @app.route("/gate")
+    def gate_page():
+        return render_template("gate.html",
+                               **seo_mod.page_seo("gate"))
+
+    @app.route("/robots.txt")
+    def robots_txt():
+        resp = make_response(seo_mod.robots_txt())
+        resp.headers["Content-Type"] = "text/plain; charset=utf-8"
+        return resp
+
+    @app.route("/sitemap.xml")
+    def sitemap_xml():
+        resp = make_response(seo_mod.sitemap_xml())
+        resp.headers["Content-Type"] = "application/xml; charset=utf-8"
+        return resp
 
     # ------------------------------------------------------------------
     # Auth
@@ -2146,7 +2182,8 @@ def register_routes(app: Flask) -> None:
             _clear_mode_chosen(_db(app), user_id)
             flash("Welcome! Your app wallet was created for you.")
             return redirect(url_for("wallet"))
-        return render_template("auth.html", mode="signup")
+        return render_template("auth.html", mode="signup",
+                               **seo_mod.page_seo("signup"))
 
     @app.route("/login", methods=["GET", "POST"])
     def login():
@@ -2233,7 +2270,8 @@ def register_routes(app: Flask) -> None:
         return render_template(
             "login.html",
             donation_address_masked=donation_masked,
-            rpc_url=_cfg(app).rpc_url)
+            rpc_url=_cfg(app).rpc_url,
+            **seo_mod.page_seo("login"))
 
     @app.route("/logout")
     def logout():

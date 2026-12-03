@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}{{ seo_title }}{% endblock %}
+{% block content %}
+<div class="hero">
+  <img class="fox-logo" src="{{ url_for('static', filename='fox-gold-480.jpg') }}" alt="SolEntry fox mascot">
+  <h1>SolEntry — Solana pump.fun Trading Tool</h1>
+  <p class="sub">Still on the $GATE?</p>
+  <p>SolEntry is a Solana memecoin tool and Solana automated trading tool for pump.fun coins, built in Canada. Trade by hand, or let a preset bot trade for you — practise first with paper trading, then trade with real SOL on mainnet when you are ready.</p>
+  <p class="muted">SolEntry is still in beta — a work in progress, not close to the final product — built on a $150 Android phone.</p>
+  <p><a class="btn big" href="{{ url_for('signup') }}">Create an account</a>
+  <a class="btn ghost big" href="{{ url_for('login') }}">Log in</a></p>
+</div>
+
+<div class="cards">
+  <div class="card">
+    <h2>Preset bots</h2>
+    <p>SolEntry is an automated memecoin trading tool with six Solana memecoin bots — Clyde, Scanner, Trenches, Gnat, Pit Sweeper and Middy — each with its own fixed rules. Together they make it a Solana memecoin trading bot you can switch on and watch: a bot only trades within its limits, and silent trading runs only when you switch it on.</p>
+  </div>
+  <div class="card">
+    <h2>$GATE fuel</h2>
+    <p>Trades in the app run on $GATE fuel — the Solana coin $GATE buys your trades: 1M $GATE buys 100 trades, 5M buys 550, and 10M buys 1,450. Paper trading is free and needs no fuel. <a href="{{ url_for('gate_page') }}">About $GATE</a></p>
+  </div>
+  <div class="card">
+    <h2>Solana only</h2>
+    <p>SolEntry runs on Solana only, and trades pump.fun coins only — it works as a pump.fun trading bot and as a hand-trading tool, the same app, paper or real. Your app wallet's private key is encrypted on this server, and every trade is logged.</p>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Security — built for trust</h2>
+  <p>SolEntry is built for trust: tested and trusted by the builder himself. The app was code-audited on 2026-11-27 (against the live code at the time): the audit checked for scam-flag risks, wallet encryption, private keys never being logged or shown, and no hardcoded secrets — and found the app clean. The one thing it found was a wrong sentence in the footer, fixed in this build. The audit was done by the builder's own agent, not an independent third-party security audit.</p>
+  <p>Tested with real SOL by the builder — trades checked on-chain, numbers line up. No user testimonials needed: the app's own real trades are the proof. The goal is simple: built to be the top Solana memecoin trading tool.</p>
+</div>
+
+<div class="card">
+  <h2>Find SolEntry</h2>
+  <p>Follow the project: <a href="https://x.com/SolEntryDev">@SolEntryDev on X</a> · <a href="https://www.facebook.com/61596316600708">SolEntry Trading Tool on Facebook</a></p>
+</div>
+
+<div class="card">
+  <h2>Beware of copycat sites</h2>
+  <p>The real SolEntry lives only at solentry.fun. Other sites using the name — including solentry.live and solentry.vercel.app — are not SolEntry and are not affiliated with this project. Never connect a wallet or send funds to a copycat site.</p>
+</div>
+{% endblock %}

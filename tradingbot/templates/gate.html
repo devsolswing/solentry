@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}{{ seo_title }}{% endblock %}
+{% block content %}
+<div class="hero">
+  <img class="fox-logo" src="{{ url_for('static', filename='fox-gold-480.jpg') }}" alt="SolEntry fox mascot">
+  <h1>$GATE Solana Coin — SolEntry's Fuel Token</h1>
+  <p class="sub">Still on the $GATE?</p>
+  <p>The Solana coin $GATE is SolEntry's fuel token on pump.fun. It buys trades inside the SolEntry app — packages of $GATE become trade credits, and only trades bought in the app spend them.</p>
+  <p>This page is the official home for $GATE on Solana: the mint, the supply, and where to check it.</p>
+  <p><a class="btn big" href="{{ url_for('signup') }}">Create an account</a>
+  <a class="btn ghost big" href="{{ url_for('login') }}">Log in to buy $GATE</a></p>
+</div>
+
+<div class="card">
+  <h2>The official $GATE</h2>
+  <p>There is exactly one $GATE. Its mint address is:</p>
+  <p><code>{{ gate_mint }}</code></p>
+  <p>Any other token calling itself GATE is not SolEntry's $GATE. Always check the mint address before you buy.</p>
+  <p>
+    <a href="{{ gate_pumpfun_url }}">View $GATE on pump.fun</a> ·
+    <a href="{{ gate_dexscreener_url }}">View $GATE on DexScreener</a> ·
+    <a href="{{ gate_solscan_url }}">View $GATE on Solscan</a>
+  </p>
+</div>
+
+<div class="cards">
+  <div class="card">
+    <h2>1,000,000,000 supply</h2>
+    <p>As a Solana memecoin, $GATE trades on the pump.fun bonding curve. It has a total supply of one billion, created by innett on pump.fun.</p>
+  </div>
+  <div class="card">
+    <h2>Packages</h2>
+    <p>{% for b in gate_bundles %}{{ b.label }} — {{ b.trades }} trades{% if not loop.last %}. {% endif %}{% endfor %}. Packages are bought inside the app with SOL, at the live $GATE price.</p>
+  </div>
+  <div class="card">
+    <h2>Fuel, not a balance</h2>
+    <p>Held $GATE never converts to credits on its own. Your trade balance starts at 0 and grows only from packages you buy in the app.</p>
+  </div>
+</div>
+{% endblock %}
