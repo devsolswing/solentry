@@ -87,11 +87,13 @@ from .rules import (CLYDE_CATEGORY, CLYDE_PRESET_NAME,
                     MIDDY_STOP_LOSS_PCT, PIT_BANKROLL_SOL, PIT_BUY_SIZE_PCT,
                     PIT_CATEGORY,
                     PIT_PRESET_NAME, PIT_PRESET_VERSION_INITIAL,
-                    PIT_STOP_LOSS_PCT, RUG_SELL_DEFAULT, SCANNER_CATEGORY,
+                    PIT_STOP_LOSS_PCT, REX_BUY_SIZE_PCT, REX_CATEGORY,
+                    REX_PRESET_NAME, REX_STOP_LOSS_PCT,
+                    RUG_SELL_DEFAULT, SCANNER_CATEGORY,
                     SCANNER_DISPLAY, SCANNER_PRESET_NAME,
                     TRENCHES_CATEGORY, TRENCHES_PRESET_NAME, clyde_ruleset,
                     gnat_ruleset, load_rules, middy_ruleset, pit_ruleset,
-                    preset_bots,
+                    preset_bots, rex_ruleset,
                     scanner_ruleset, summarize_rules, trenches_ruleset,
                     validate_ruleset)
 from .security import (decrypt_secret, encrypt_secret, hash_account_password,
@@ -5757,6 +5759,18 @@ def register_routes(app: Flask) -> None:
             "paper_wl": kind_wl_summary(
                 _db(app), MIDDY_CATEGORY, mode="paper"),
         })
+        # Rex joined the window 2026-12-03 as a sixth button with
+        # the same shape: its stats are the values its create
+        # route writes (strategy 'bold', buy size 20%, stop loss
+        # 1%, max 2 open). Paper only: the create route forces
+        # paper mode whatever the session mode is.
+        rex_preset = next(p for p in presets if p["key"] == "rex")
+        rex_preset.update({
+            "strategy": "bold",
+            "buy_size_pct": REX_BUY_SIZE_PCT,
+            "stop_loss_pct": int(REX_STOP_LOSS_PCT),
+            "max_open_trades": 2,
+        })
         return render_template("bots.html", **data,
                                memecoin_bots=memecoin_bots,
                                signing_tasks=signing_tasks,
@@ -5766,7 +5780,8 @@ def register_routes(app: Flask) -> None:
                                trenches_preset=trenches_preset,
                                gnat_preset=gnat_preset,
                                pit_preset=pit_preset,
-                               middy_preset=middy_preset)
+                               middy_preset=middy_preset,
+                               rex_preset=rex_preset)
 
     @app.route("/bots/create", methods=["GET", "POST"])
     @login_required
@@ -6176,6 +6191,55 @@ def register_routes(app: Flask) -> None:
              f"Created bot '{MIDDY_PRESET_NAME}' (Middy preset, "
              f"{bot_mode}). Silent trading is off.", bot_mode)
         flash(f"Created the {MIDDY_PRESET_NAME} bot (Middy preset, "
+              f"{bot_mode}). Turn silent trading on when you are ready — "
+              f"it only trades within its rules and limits.")
+        return redirect(url_for("bot_detail", bot_id=cur.lastrowid))
+
+    @app.route("/bots/preset/rex", methods=["POST"])
+    @login_required
+    def bot_preset_rex():
+        """Create the Rex preset bot.
+
+        PAPER ONLY — Rex cannot be created in real mode from the
+        preset card, whatever the session mode is: the 1-minute
+        in-and-out has no live proof yet, and real money follows
+        paper proof. Silent off. One per user in paper — if a Rex
+        bot already exists in paper, go to it instead of making a
+        duplicate. Stop loss 1% (James's rule, on the bot
+        row), buy size 20% of balance per trade and max 2 open
+        trades (the preset defaults). The stored name carries the
+        mode suffix (Rexdemobot), never shown.
+        """
+        _csrf_check()
+        user = _current_user(app)
+        db = _db(app)
+        # Paper only, by design — not the session mode.
+        bot_mode = "paper"
+        existing = db.execute(
+            "SELECT id FROM bots WHERE user_id = ? AND category = ? "
+            "AND name = ? AND mode = ?",
+            (user["id"], REX_CATEGORY,
+             suffixed_name(REX_PRESET_NAME, bot_mode),
+             bot_mode)).fetchone()
+        if existing:
+            flash("You already have a Rex bot.")
+            return redirect(url_for("bot_detail", bot_id=existing["id"]))
+        token = new_token()
+        cur = db.execute(
+            "INSERT INTO bots (user_id, name, strategy, coins, "
+            "buy_size_pct, stop_loss_pct, mode, silent, max_open_trades, "
+            "api_token_hash, category, rules_json, platform) "
+            "VALUES (?, ?, 'bold', '[]', ?, ?, ?, 0, 2, ?, ?, ?, "
+            "'pump.fun')",
+            (user["id"], suffixed_name(REX_PRESET_NAME, bot_mode),
+             REX_BUY_SIZE_PCT,
+             REX_STOP_LOSS_PCT, bot_mode, hash_token(token), REX_CATEGORY,
+             json.dumps(rex_ruleset())))
+        db.commit()
+        _log(app, user["id"], "bot_create",
+             f"Created bot '{REX_PRESET_NAME}' (Rex preset, "
+             f"{bot_mode}). Silent trading is off.", bot_mode)
+        flash(f"Created the {REX_PRESET_NAME} bot (Rex preset, "
               f"{bot_mode}). Turn silent trading on when you are ready — "
               f"it only trades within its rules and limits.")
         return redirect(url_for("bot_detail", bot_id=cur.lastrowid))

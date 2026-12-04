@@ -189,6 +189,24 @@
           <span class="bot-arrow" aria-hidden="true">›</span>
         </button>
       </form>
+      {# Rex preset button (2026-12-03): same shape as the other
+         preset buttons. Button ONLY: no description, no rules, no
+         notes. It POSTs to create Rex (paper only — the create
+         route forces paper mode whatever the session mode is),
+         landing on the bot details page. The ⚡ icon is the
+         1-minute in-and-out: buy a coin up 5% in a minute, sell
+         it about a minute later. #}
+      <form method="post" action="{{ rex_preset.create_url }}" data-preset-item hidden>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button class="card bot-card" type="submit" aria-label="Create the Rex bot">
+          <span class="bot-ico" aria-hidden="true">⚡</span>
+          <span class="bot-info">
+            <span class="bot-name"><strong>{{ rex_preset.name }}</strong> <span class="badge preset">Preset</span></span>
+            <span class="muted small">{{ rex_preset.strategy }} · Buy {{ rex_preset.buy_size_pct }}% · Stop {{ rex_preset.stop_loss_pct }}% · Max {{ rex_preset.max_open_trades }}</span>
+          </span>
+          <span class="bot-arrow" aria-hidden="true">›</span>
+        </button>
+      </form>
     </div>
   </div>
 

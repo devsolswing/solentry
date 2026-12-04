@@ -72,11 +72,13 @@ Schema (version 1):
     1-hour change (each requirement can be switched off). Any
     missing data means SLOW — the slow ladder takes profits early
     rather than holding on a guess.
-  * buy.metric must match buy.window_seconds: 180 -> gain_3m_pct
+  * buy.metric must match buy.window_seconds: 60 -> gain_1m_pct
+    (rex only, computed from recorded marks), 180 -> gain_3m_pct
     (scanner only, computed from recorded marks), 300 -> gain_5m_pct,
     3600 -> gain_1h_pct, 21600 -> gain_6h_pct, 86400 -> gain_24h_pct.
     Those are the windows the feeds actually provide, plus the
-    3-minute window the scanner computes itself.
+    1-minute and 3-minute windows the loop computes itself from
+    its recorded price marks.
   * sell_ladder rungs are % of the ORIGINAL position amount, executed
     in order as profit rises; rung profit thresholds must strictly
     increase and the rung sizes must sum to <= 100. A scanner's
@@ -100,14 +102,18 @@ from .scanner import (BUY_FILTER_DEFAULT, BUY_FILTER_KEYS, REGIME_DEFAULT,
                       SLOW_LADDER, TRENDING_LADDER)
 
 RULE_VERSION = 1
-RULE_KINDS = ("trenches", "signals", "scanner", "gnat", "pit", "middy")
+RULE_KINDS = ("trenches", "signals", "scanner", "gnat", "pit", "middy",
+              "rex")
 RULE_SOURCES = ("pump.fun", "pumpswap", "dexscreener")
 
 # Windows the feeds provide, in seconds -> buy-metric name. The
-# 3-minute window is the scanner's own: it is computed from price
-# marks the loop records (scanner.py), not from the feed, which only
-# provides 5-minute changes.
+# 1-minute window is Rex's own and the 3-minute window is the
+# scanner's own: both are computed from price marks the loop
+# records (scanner.py), not from the feed, which only provides
+# 5-minute changes (DexScreener pairs carry m5/h1/h6/h24 — no
+# 1-minute bucket exists anywhere in the feed).
 WINDOW_METRICS = {
+    60: "gain_1m_pct",
     180: "gain_3m_pct",
     300: "gain_5m_pct",
     3600: "gain_1h_pct",
@@ -126,7 +132,8 @@ _TOP_LEVEL_KEYS = (
     "version", "kind", "scan_sources", "scan_interval_seconds", "buy",
     "sell_ladder", "trailing_stop_pct", "rug_sell", "top10_rug",
     "trending_ladder", "regime", "buy_filter",
-    "max_new_positions_per_scan", "pit",
+    "max_new_positions_per_scan", "pit", "max_hold_seconds",
+    "take_profit_pct",
 )
 
 # Rug-sell defaults (see the module docstring): sell everything on a
@@ -1075,6 +1082,185 @@ MIDDY_NOTES = [
 ]
 
 
+# --- Rex preset (2026-12-03): James's spec, honest-mapped ----------
+# "A bot that's able to position himself before massive gains and
+# get out fast — in one minute and out the next while gaining."
+# Entry (James, 2026-12-03 ~11:31 MST): buy a coin up 5% in
+# 1 minute (strongest gainer wins). Exit (James, same day): sell
+# about 1 minute later — in one minute, out the next.
+# Every number below that James did not give is a REMY DEFAULT
+# awaiting his call — labelled so in the MANIFEST and in
+# rules.REX_NOTES. James gave the entry (5% in 1 minute), the
+# exits (sell on any decline from the peak, sell ALL at +13%,
+# stop loss 1%) and the 60-second time cap. The 1-minute window
+# is measured from price marks the loop records itself
+# (scanner.gain_1m_pct): the feed carries no 1-minute change,
+# and a coin the loop has watched for less than a minute has no
+# 1-minute gain yet — fail-closed.
+REX_CATEGORY = "Memecoin build"
+REX_PRESET_NAME = "Rex"
+REX_SCAN_INTERVAL_SECONDS = 30
+REX_BUY_GAIN_PCT = 5.0
+REX_BUY_WINDOW_SECONDS = 60
+REX_MAX_HOLD_SECONDS = 60
+REX_MAX_NEW_PER_SCAN = 1
+REX_BUY_SIZE_PCT = 20
+REX_MAX_OPEN_TRADES = 2
+REX_STOP_LOSS_PCT = 1.0
+REX_TRAILING_STOP_PCT = 7.0
+REX_TAKE_PROFIT_PCT = 13.0
+
+REX_RULES = {
+    "version": 1,
+    "kind": "rex",
+    "scan_sources": ["pump.fun", "pumpswap"],
+    "scan_interval_seconds": REX_SCAN_INTERVAL_SECONDS,
+    "buy": {"metric": "gain_1m_pct",
+            "window_seconds": REX_BUY_WINDOW_SECONDS,
+            "threshold_pct": REX_BUY_GAIN_PCT,
+            "pick": "strongest"},
+    # The exit is the 60-second time cap (the loop's Rex exit),
+    # NOT the ladder: the single rung below is the validator's
+    # required backstop — it only fires at +1000%, long after
+    # the time exit / stop / rug sell have closed any real
+    # position. Same shape as Middy's backstop rung.
+    "sell_ladder": [{"pct_of_position": 100.0, "profit_pct": 1000.0}],
+    "trailing_stop_pct": REX_TRAILING_STOP_PCT,
+    # Take-profit (James, 2026-12-03): sell ALL at +13% from the
+    # buy price. Enforced in the loop beside the peak-decline exit
+    # — whichever fires first sells the whole position.
+    "take_profit_pct": REX_TAKE_PROFIT_PCT,
+    "rug_sell": dict(RUG_SELL_DEFAULT),
+    "buy_filter": dict(BUY_FILTER_DEFAULT),
+    "max_new_positions_per_scan": REX_MAX_NEW_PER_SCAN,
+    "max_hold_seconds": REX_MAX_HOLD_SECONDS,
+}
+
+
+def rex_ruleset() -> dict:
+    """A fresh copy of the Rex preset."""
+    return copy.deepcopy(REX_RULES)
+
+
+# Rules Rex states that the engine cannot enforce as written.
+# Shown on the preset list, in plain words, next to the enforced
+# rules — never dropped, never pretended to be enforced.
+REX_NOTES = [
+    "Entry — buy a coin up 5% in 1 minute, strongest gainer "
+    "wins (James, 2026-12-03). ENFORCED from the loop's own "
+    "recorded price marks: the 1-minute gain is the price now "
+    "against the latest mark at least 60 seconds old "
+    "(scanner.gain_1m_pct). The feed carries NO 1-minute "
+    "change — DexScreener pairs give m5/h1/h6/h24 only — so the "
+    "loop's marks are the only source, never a feed figure. "
+    "Closest version, stated plainly: a coin the loop has "
+    "watched for less than a minute has no 1-minute gain yet "
+    "and is never bought, and a Helius stream stall leaves no "
+    "fresh marks, so the window cannot be measured and no buy "
+    "fires — fail-closed, never a guess.",
+    "Entry — NO BLIND TRADES: the signal must still be passing "
+    "on a second scan before any buy — a one-scan spike never "
+    "buys. The buy filter and the scam gate are re-checked on "
+    "the confirming scan. With 30-second scans the buy lands "
+    "about 30 seconds after the spike is first seen — still "
+    "inside the minute James described.",
+    "Entry — the four-part momentum gate is NOT applied to Rex: "
+    "it requires a positive 5-minute gain, rising 5-minute "
+    "volume and a positive 1-hour trend, and a coin spiking 5% "
+    "in the last minute is routinely flat or down on those "
+    "longer windows — the gate would block the very entries Rex "
+    "exists to catch. Closest version already enforced: the "
+    "buy filter still requires $1,000 of 5-minute volume and "
+    "buys outnumbering sells in the 5-minute bucket, so a spike "
+    "with no flow behind it is still rejected. The volume and "
+    "buyer checks are 5-minute buckets — the feed has no "
+    "1-minute activity buckets, so they cannot be measured on "
+    "the 1-minute window.",
+    "Entry — standard safety gates: the pre-buy scam gate "
+    "rejects a coin when the top 10 holders own 21% or more "
+    "(the engine's standard default, same as Scanner — James "
+    "gave no number), when the mint or freeze authority is "
+    "still enabled, or when the coin has no usable metadata "
+    "(no name or symbol). The top-10 WATCH (sell everything "
+    "when a held coin's top-10 share drops 10% from its peak) "
+    "is NOT enforced for Rex: a 60-second hold leaves no time "
+    "for the watch to baseline and track, and the rug sell "
+    "below is the fast exit instead.",
+    "Exits — sell ALL about 1 minute after the buy (James, "
+    "2026-12-03: 'in one minute and out the next'). ENFORCED "
+    "as a time cap: a position older than 60 seconds sells at "
+    "market on the next loop pass, whatever the price — gain, "
+    "loss or flat. Closest version, stated plainly: the loop "
+    "ticks about every 30 seconds, so the exit lands 60-90 "
+    "seconds after the buy, not at exactly 60 seconds. The "
+    "time cap now only ever fires at a gain or flat: any decline "
+    "below the peak exits first on the peak-decline rule below, "
+    "so a position that ever fell is already gone by 60 seconds. "
+    "The rug sell (-15% in about a minute, -25% in 5 minutes) "
+    "sells ALL before any of them.",
+    "Exits — sell ALL the moment the price declines from its peak "
+    "since the buy, however small the pullback (James, "
+    "2026-12-03: 'if it declines at all, sell immediately', "
+    "peak picked 2026-12-03). ENFORCED as written: on each loop "
+    "pass the peak is the highest repriced price since the "
+    "position opened (the buy mark at open, ratcheted up on "
+    "every tick), and a fresh price below it sells ALL at "
+    "market on that pass. No fresh price means no exit decision "
+    "— hold, never sell blind. Honest consequence, stated "
+    "plainly: this fires on normal tick jitter, so most trades "
+    "exit within seconds, usually at a small loss after fees "
+    "(the round-trip toll is about 2.55%) — that is James's "
+    "rule, enforced as he gave it, not softened.",
+    "Exits — sell ALL at +13% profit from the buy price (James, "
+    "2026-12-03). ENFORCED: a held position at or above +13% "
+    "sells ALL at market on the next loop pass. Whichever fires "
+    "first — peak decline, take-profit, or the 60-second time "
+    "cap — sells the whole position.",
+    "Exits — stop loss 1% from the buy price (James, 2026-12-03, "
+    "replacing the 7% default). ENFORCED in code: the shared "
+    "hard-exit helper sells ALL at -1%, on the loop and on the "
+    "tick-driven fast-exit thread. Honest limit, stated plainly: "
+    "it almost never fires first — the peak is never below the "
+    "buy price, so any price below the buy is also below the "
+    "peak, and the peak-decline exit fires on the same pass; "
+    "the 1% stop owns the reason only because the hard exits "
+    "run before the peak-decline check. The old 7% trailing "
+    "stop is still in the code but can never fire first either: "
+    "a 7% pullback from the peak is a pullback, so the "
+    "peak-decline exit fires on the first tick below the peak.",
+    "Exits — the sell ladder is a backstop only: one rung, "
+    "sell 100% at +1000%. It never fires first — the time cap "
+    "closes every position within about 90 seconds.",
+    "Speed — decide + send within the minute. NOT enforced as "
+    "written: the loop runs on a 30-second floor and entries "
+    "need a second confirming scan, so a buy lands about 30 "
+    "seconds after the spike is first seen, and the exit lands "
+    "60-90 seconds after the buy. Closest version: the hard "
+    "exits (stop, trailing, rug sell) also run on the "
+    "tick-driven fast-exit thread, which wakes on a live-feed "
+    "tick (or every 5 seconds). On-chain confirmation still "
+    "takes ~1-2 seconds — chain time, never guaranteed.",
+    "Paper first: the preset creates a paper bot, silent off — "
+    "Rex cannot be created in real mode from the preset card. "
+    "Real money follows paper proof, like every other preset. "
+    "Paper results are paper — never presented as real profit.",
+    "Defaults awaiting James's call (Remy's, not his): buy "
+    "20% of balance per trade, max 2 coins open, trailing stop "
+    "7% (in the code but never fires first — any pullback from "
+    "the peak exits on the peak-decline rule), max 1 new buy per "
+    "scan, 30-second scan cadence (30 seconds, not 60, so the "
+    "60-second window always has marks to read — a 60-second "
+    "cadence would make the window marginal on any slow tick). "
+    "The stop loss is NOT a default: 1% is James's rule "
+    "(2026-12-03), as is the +13% take-profit. No daily-loss "
+    "breaker and no never-rebuy rule are set: a coin closed at "
+    "a loss cannot be re-bought for 30 minutes (the standard "
+    "loss cooldown), but a daily-loss breaker is NOT enforced "
+    "— paper bounds the risk, and the breaker is an open call "
+    "for James.",
+]
+
+
 def preset_bots() -> list:
     """The preset bots, in list order — Clyde first, then the
     existing presets. Each entry carries a fresh copy of its rule
@@ -1130,6 +1316,14 @@ def preset_bots() -> list:
          "rules": middy_ruleset(),
          "notes": list(MIDDY_NOTES),
          "endpoint": "bot_preset_middy"},
+        {"key": "rex",
+         "name": REX_PRESET_NAME,
+         "tagline": "1-minute scalper — buy a coin up 5% in a "
+                    "minute, sell it about a minute later.",
+         "category": REX_CATEGORY,
+         "rules": rex_ruleset(),
+         "notes": list(REX_NOTES),
+         "endpoint": "bot_preset_rex"},
     ]
 
 
@@ -1206,18 +1400,18 @@ def validate_ruleset(raw, bot=None):
                      "and PumpSwap), 'scanner' (snipe gainers in "
                      "3 minutes), 'gnat' (curve + buy-pressure sniper), "
                      "'pit' (top-mover sniper), 'middy' (mid-exposure "
-                     "sniper) "
+                     "sniper), 'rex' (1-minute scalper) "
                      "or 'signals' (your own coin list).")
     interval = raw.get("scan_interval_seconds")
     if not isinstance(interval, int) or isinstance(interval, bool) \
             or not 10 <= interval <= 3600:
         return _fail("Scan interval must be between 10 and 3600 seconds.")
     sources = raw.get("scan_sources", [])
-    if kind in ("trenches", "scanner", "gnat", "pit", "middy"):
+    if kind in ("trenches", "scanner", "gnat", "pit", "middy", "rex"):
         if not isinstance(sources, list) or not sources:
-            return _fail("A trenches, scanner, gnat or pit rule set "
-                         "needs at least one scan source (pump.fun or "
-                         "pumpswap).")
+            return _fail("A trenches, scanner, gnat, pit, middy or rex "
+                         "rule set needs at least one scan source "
+                         "(pump.fun or pumpswap).")
         for s in sources:
             if s not in RULE_SOURCES:
                 return _fail(f"Unknown scan source '{s}'.")
@@ -1236,15 +1430,19 @@ def validate_ruleset(raw, bot=None):
             return _fail(f"Unknown buy setting '{key}'.")
     window = buy.get("window_seconds")
     if window not in WINDOW_METRICS:
-        return _fail("Buy window must be 3 minutes (scanner and gnat "
-                     "only), 5 minutes, 1 hour, 6 hours, or 24 hours — "
-                     "those are the windows the price feed provides, "
-                     "plus the 3-minute window the scanner tracks "
-                     "itself.")
+        return _fail("Buy window must be 1 minute (rex only), "
+                     "3 minutes (scanner and gnat only), 5 minutes, "
+                     "1 hour, 6 hours, or 24 hours — those are the "
+                     "windows the price feed provides, plus the "
+                     "1-minute and 3-minute windows the loop tracks "
+                     "itself from recorded prices.")
     if kind in ("scanner", "gnat") \
             and window != SCANNER_BUY_WINDOW_SECONDS:
         return _fail("A scanner or gnat buys on a 3-minute gain — "
                      "that is the only window the scanner tracks.")
+    if kind == "rex" and window != REX_BUY_WINDOW_SECONDS:
+        return _fail("A rex buys on a 1-minute gain — that is the "
+                     "only window Rex tracks.")
     if buy.get("metric") != WINDOW_METRICS[window]:
         return _fail("Buy metric does not match its window.")
     threshold = buy.get("threshold_pct")
@@ -1388,10 +1586,11 @@ def validate_ruleset(raw, bot=None):
     buy_filter = raw.get("buy_filter")
     clean_filter = None
     if buy_filter is not None:
-        if kind not in ("trenches", "scanner", "gnat", "pit", "middy"):
+        if kind not in ("trenches", "scanner", "gnat", "pit", "middy",
+                        "rex"):
             return _fail("The buy filter is a trenches/scanner/gnat/pit/"
-                         "middy rule — it only applies to bots that scan "
-                         "the feed.")
+                         "middy/rex rule — it only applies to bots that "
+                         "scan the feed.")
         if not isinstance(buy_filter, dict):
             return _fail("The buy filter must be a set of settings "
                          "(minimum 5-minute volume, buy dominance, "
@@ -1447,7 +1646,7 @@ def validate_ruleset(raw, bot=None):
             "max_market_cap_usd": float(max_mcap),
             "min_turnover_ratio": float(min_turnover),
         }
-    if kind in ("trenches", "scanner", "gnat", "pit", "middy") \
+    if kind in ("trenches", "scanner", "gnat", "pit", "middy", "rex") \
             and clean_filter is None:
         # Stored rules from before the filter existed load as the new
         # defaults on the next evaluation — the filter applies to the
@@ -1492,11 +1691,34 @@ def validate_ruleset(raw, bot=None):
     if kind == "pit" and clean_pit is None:
         return _fail("A pit rule set needs its 'pit' settings — every "
                      "pit threshold must be stated, never guessed.")
+    # Max hold (rex only): the 1-minute exit is the trade — a Rex
+    # rule set states it, never leaves it to a default.
+    max_hold = raw.get("max_hold_seconds")
+    if max_hold is not None:
+        if not isinstance(max_hold, int) or isinstance(max_hold, bool) \
+                or not 60 <= max_hold <= 3600:
+            return _fail("Max hold time must be between 60 and 3600 "
+                         "seconds.")
+    if kind == "rex" and max_hold is None:
+        return _fail("A rex rule set needs its max hold time — the "
+                     "1-minute exit is the trade, never a guess.")
+    # Take-profit (rex only, James 2026-12-03): sell ALL at +13%
+    # from the buy price. A rex rule set states it, never leaves it
+    # to a default.
+    take_profit = raw.get("take_profit_pct")
+    if take_profit is not None:
+        if not _is_number(take_profit) or not 1 <= float(take_profit) <= 100:
+            return _fail("Take-profit target must be between 1% and "
+                         "100%.")
+    if kind == "rex" and take_profit is None:
+        return _fail("A rex rule set needs its take-profit target — "
+                     "sell ALL at +13% from the buy, never a guess.")
     cleaned = {
         "version": RULE_VERSION,
         "kind": kind,
         "scan_sources": list(sources)
-        if kind in ("trenches", "scanner", "gnat", "pit", "middy") else [],
+        if kind in ("trenches", "scanner", "gnat", "pit", "middy", "rex")
+        else [],
         "scan_interval_seconds": interval,
         "buy": {"metric": WINDOW_METRICS[window],
                 "window_seconds": window,
@@ -1509,13 +1731,17 @@ def validate_ruleset(raw, bot=None):
     }
     if kind == "scanner" or clean_top10 is not None:
         cleaned["top10_rug"] = clean_top10
-    if kind in ("trenches", "scanner", "gnat", "pit", "middy"):
+    if kind in ("trenches", "scanner", "gnat", "pit", "middy", "rex"):
         cleaned["buy_filter"] = clean_filter
     if kind == "pit":
         cleaned["pit"] = clean_pit
     if kind == "scanner":
         cleaned["trending_ladder"] = clean_trending
         cleaned["regime"] = clean_regime
+    if max_hold is not None:
+        cleaned["max_hold_seconds"] = max_hold
+    if take_profit is not None:
+        cleaned["take_profit_pct"] = float(take_profit)
     return cleaned, None
 
 
@@ -1541,8 +1767,9 @@ def load_rules(bot):
 
 
 def _window_words(window_seconds: int) -> str:
-    return {180: "3 minutes", 300: "5 minutes", 3600: "1 hour",
-            21600: "6 hours", 86400: "24 hours"}.get(
+    return {60: "1 minute", 180: "3 minutes", 300: "5 minutes",
+            3600: "1 hour", 21600: "6 hours",
+            86400: "24 hours"}.get(
                 window_seconds, f"{window_seconds} seconds")
 
 
@@ -1580,6 +1807,11 @@ def summarize_rules(rules) -> str:
             f"Scan {sources} every {rules['scan_interval_seconds']} "
             f"seconds for gainers whose buys beat sells, "
             f"checking the safety gates.")
+    elif rules["kind"] == "rex":
+        sources = " and ".join(rules["scan_sources"])
+        lines.append(
+            f"Scan {sources} every {rules['scan_interval_seconds']} "
+            f"seconds for coins spiking 5% in a minute.")
     else:
         lines.append(
             f"Watch your own coin list every "
@@ -1587,8 +1819,9 @@ def summarize_rules(rules) -> str:
     lines.append(
         f"Buy when a coin gains {buy['threshold_pct']}% in "
         f"{_window_words(buy['window_seconds'])}"
-        f"{' (strongest gainer wins)' if rules['kind'] in ('trenches', 'scanner', 'gnat', 'pit', 'middy') else ''}"
-        f"{' — the 3-minute gain is tracked from recorded prices, because the feed only gives 5-minute changes' if rules['kind'] in ('scanner', 'gnat') else ''}.")
+        f"{' (strongest gainer wins)' if rules['kind'] in ('trenches', 'scanner', 'gnat', 'pit', 'middy', 'rex') else ''}"
+        f"{' — the 3-minute gain is tracked from recorded prices, because the feed only gives 5-minute changes' if rules['kind'] in ('scanner', 'gnat') else ''}"
+        f"{' — the 1-minute gain is tracked from recorded prices, because the feed only gives 5-minute changes' if rules['kind'] == 'rex' else ''}.")
     if rules["kind"] == "scanner":
         slow = "; ".join(
             f"sell {r['pct_of_position']:.0f}% at +{r['profit_pct']:.0f}% profit"
@@ -1621,6 +1854,11 @@ def summarize_rules(rules) -> str:
             "Sell ladder: none in effect — take profit is the "
             "momentum-gated exit below; the +1000% rung is a "
             "backstop that never fires first.")
+    elif rules["kind"] == "rex":
+        # Rex prints its own ladder note below (the +1000% rung is
+        # a backstop, never the exit) — the generic line would
+        # present the backstop as the profit plan.
+        pass
     elif rules["sell_ladder"]:
         ladder = "; ".join(
             f"sell {r['pct_of_position']:.0f}% at +{r['profit_pct']:.0f}% profit"
@@ -1704,6 +1942,27 @@ def summarize_rules(rules) -> str:
             "cap, never a quota. Never rebuy: a coin this bot "
             "already bought once is never bought again, even if "
             "the last trade profited.")
+    if rules["kind"] == "rex":
+        # The +1000% rung is the validator's required backstop, not
+        # the exit — the 60-second time cap below is the real exit.
+        # Say so plainly instead of printing the rung as if it were
+        # the profit plan.
+        lines.append(
+            "Sell ladder: none in effect — the exit is the 60-second "
+            "time cap below; the +1000% rung is a backstop that "
+            "never fires first.")
+        lines.append(
+            "Exit: sell ALL about 1 minute after the buy (60-second "
+            "time cap — the loop ticks about every 30 seconds, so "
+            "the exit lands 60-90 seconds after the buy), whatever "
+            "the price — or sooner: sell ALL the moment the price "
+            "declines from its peak since the buy, however small "
+            "the pullback, or at +13% profit from the buy. The "
+            "hard stop is 1% from entry; the 7% trailing stop "
+            "never fires first, because any pullback from the "
+            "peak exits on the peak-decline rule. Cooldown: after "
+            "a losing close, the same coin cannot be re-bought "
+            "for 30 minutes.")
     rug = rules.get("rug_sell")
     if rug:
         window_words = _window_words(rug["window_seconds"])

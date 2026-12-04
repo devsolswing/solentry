@@ -41,6 +41,7 @@ PRESET_BASE_NAMES = (
     "Gnat",
     "Pit Sweeper",
     "Middy",
+    "Rex",
 )
 
 
@@ -71,7 +72,7 @@ def display_bot_name(name) -> str:
 def preset_base_name(name):
     """The preset base name for a stored name, or None.
 
-    Strips the mode suffix first, then matches the six preset
+    Strips the mode suffix first, then matches the seven preset
     names. Pit stores its version in the name ("Pit Sweeper v1.0"),
     so any "Pit Sweeper v<digit>..." name matches and the whole
     versioned name is the base.

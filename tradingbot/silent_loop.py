@@ -86,7 +86,7 @@ from .rules import (GNAT_BREAKEVEN_PLUS_PCT, GNAT_BUY_SIZE_PCT,
 from .scanner import (BREAKEVEN_TRIGGER_PCT, MARK_KEEP_24H_SECONDS,
                       check_top10_concentration,
                       check_top10_rug, clear_watches, detect_regime,
-                      gain_3m_pct, gain_window_pct, next_ladder_rung,
+                      gain_1m_pct, gain_3m_pct, gain_window_pct, next_ladder_rung,
                       passes_buy_filter, passes_momentum_gate, record_marks,
                       signal_dead, top10_share, top10_total)
 from .signals import signal_for_coin
@@ -936,6 +936,42 @@ def _hard_exit_reason(stop_loss_pct: float, trailing_pct: float,
     trail_price = peak * (1.0 - float(trailing_pct) / 100.0)
     if _lte(price, trail_price):
         return "trailing stop"
+    return None
+
+
+def _rex_peak_decline_reason(peak_price: float,
+                             price: float) -> str | None:
+    """Rex peak-decline exit (James, 2026-12-03): sell ALL the moment
+    the price declines from its peak since the buy, however small the
+    pullback. Pure — no DB, so it is unit-testable on its own.
+    `peak_price` is the recorded peak with this tick's price already
+    folded in (the loop ratchets the peak before calling this), so a
+    price strictly below it is a decline from an earlier peak. A
+    price at the peak — a new high, or flat at the peak — is not a
+    decline and holds. A missing or non-positive peak never fires:
+    without a peak there is nothing to decline from. Returns the
+    reason string or None."""
+    if price <= 0 or peak_price is None or float(peak_price) <= 0:
+        return None
+    if price < float(peak_price):
+        return ("peak decline: price fell below its peak since the "
+                "buy — out immediately")
+    return None
+
+
+def _rex_take_profit_reason(avg_price: float, take_profit_pct: float,
+                            price: float) -> str | None:
+    """Rex take-profit (James, 2026-12-03): sell ALL at +13% profit
+    from the buy price. Pure — no DB. `_gte`, not a bare >=: the
+    target is computed from floats, so a price stored as exactly
+    +13% would miss a strict comparison by one ulp. Returns the
+    reason string or None."""
+    if avg_price <= 0 or price <= 0 or take_profit_pct is None:
+        return None
+    target = float(avg_price) * (1.0 + float(take_profit_pct) / 100.0)
+    if _gte(price, target):
+        return (f"take profit: up {float(take_profit_pct):.0f}% from "
+                "buy — sell all")
     return None
 
 
@@ -2509,7 +2545,8 @@ def _rug_reason(rug: dict, kind: str, coin: str, price: float,
     triggers on that fall, never on a faked "dev sold" signal.
     """
     drop_5m = float(rug["drop_5m_pct"])
-    if kind in ("trenches", "scanner", "gnat", "pit", "middy") and price_map:
+    if kind in ("trenches", "scanner", "gnat", "pit", "middy", "rex") \
+            and price_map:
         entry = price_map.get(coin) or {}
         change_5m = entry.get("change_5m_pct")
         if change_5m is not None and float(change_5m) <= -drop_5m:
@@ -2567,14 +2604,15 @@ def _evaluate_rules_bot(db: sqlite3.Connection, cfg: Config, bot, rules,
     db.commit()
 
     kind = rules["kind"]
-    if kind in ("trenches", "scanner", "gnat", "pit", "middy"):
+    if kind in ("trenches", "scanner", "gnat", "pit", "middy", "rex"):
         if not trenches_data or trenches_data.get("error"):
             why = (trenches_data or {}).get("error") or "feed unavailable"
             feed_name = ("scanner" if kind == "scanner"
                          else ("gnat" if kind == "gnat"
                                else ("pit" if kind == "pit"
                                      else ("middy" if kind == "middy"
-                                           else "trenches"))))
+                                           else ("rex" if kind == "rex"
+                                                 else "trenches")))))
             _log(db, bot["user_id"], "silent_skip",
                  f"Silent bot '{bot['name']}': {feed_name} feed "
                  f"unavailable — {why[:80]}. No trades this scan.",
@@ -2591,7 +2629,7 @@ def _evaluate_rules_bot(db: sqlite3.Connection, cfg: Config, bot, rules,
                                     rpc_factory)
 
     def _price_for(coin: str):
-        if kind in ("trenches", "scanner", "gnat", "pit", "middy"):
+        if kind in ("trenches", "scanner", "gnat", "pit", "middy", "rex"):
             entry = price_map.get(coin)
             return entry["price_usd"] if entry else None
         entry = (price_map or {}).get(coin)
@@ -2646,7 +2684,7 @@ def _evaluate_rules_bot(db: sqlite3.Connection, cfg: Config, bot, rules,
     # coin cannot show a 5-minute gain until the loop has watched
     # it for ~5 minutes, and a 6-hour / 24-hour buy metric has no
     # marks to read at all, so it never fires.
-    if kind in ("trenches", "scanner", "gnat", "pit", "middy"):
+    if kind in ("trenches", "scanner", "gnat", "pit", "middy", "rex"):
         _candidates = list(
             (trenches_data or {}).get("candidates") or [])
         _held_coins = [coin for coin in _positions(db, bot["id"])]
@@ -2667,11 +2705,14 @@ def _evaluate_rules_bot(db: sqlite3.Connection, cfg: Config, bot, rules,
             if not _mint or _p is None:
                 continue
             try:
+                _entry["change_1m_pct"] = gain_window_pct(
+                    db, bot["id"], _mint, _p, now_ts, 60)
                 _entry["change_5m_pct"] = gain_window_pct(
                     db, bot["id"], _mint, _p, now_ts, 300)
                 _entry["change_1h_pct"] = gain_window_pct(
                     db, bot["id"], _mint, _p, now_ts, 3600)
             except Exception:
+                _entry["change_1m_pct"] = None
                 _entry["change_5m_pct"] = None
                 _entry["change_1h_pct"] = None
         for _coin in _held_coins:
@@ -2809,6 +2850,43 @@ def _evaluate_rules_bot(db: sqlite3.Connection, cfg: Config, bot, rules,
                            rpc_factory, real_executor, actions,
                            feed=feed, prices_data=prices_data)
             continue
+        # Rex peak-decline exit (rex only, James 2026-12-03): sell
+        # ALL the moment the price declines from its peak since the
+        # buy, however small the pullback. The peak above is the
+        # highest repriced price since the position opened (the buy
+        # mark at open, ratcheted up on every tick); a fresh price
+        # below it is a decline — sell at market on this pass, on
+        # the next ~30s tick. No fresh price for the coin means the
+        # loop `continue`s above with "no price data" — no exit
+        # decision is ever made without a fresh mark (fail-closed).
+        # Runs after the hard exits so the 1% stop owns the
+        # straight-down-from-buy case on the same tick; the 7%
+        # trailing stop can never fire first — any pullback from
+        # the peak fires this exit on the first tick below it.
+        if kind == "rex":
+            decline = _rex_peak_decline_reason(peak, price)
+            if decline:
+                _sell_position(db, cfg, bot, coin, price, decline,
+                               rpc_factory, real_executor, actions,
+                               feed=feed, prices_data=prices_data)
+                continue
+        # Rex take-profit (rex only, James 2026-12-03): sell ALL
+        # when the position is up 13% from its buy price.
+        # Whichever fires first — peak decline, take-profit, or
+        # the 60s time exit — sells the whole position. Runs after
+        # the peak-decline check, so a coin that peaked above +13%
+        # and pulled back to +13% exits on the peak decline, not
+        # the take-profit. A rule set with no take-profit target
+        # never fires this exit (fail-closed).
+        if kind == "rex":
+            tp_pct = rules.get("take_profit_pct")
+            tp = (_rex_take_profit_reason(avg_price, tp_pct, price)
+                  if tp_pct is not None else None)
+            if tp:
+                _sell_position(db, cfg, bot, coin, price, tp,
+                               rpc_factory, real_executor, actions,
+                               feed=feed, prices_data=prices_data)
+                continue
         # Pit pullback (pit only): a 2% or worse decline in the
         # 5-minute bucket sells everything — before the take-profit
         # rung, so a coin at +11% that dips 2% sells at +9% and
@@ -2957,6 +3035,32 @@ def _evaluate_rules_bot(db: sqlite3.Connection, cfg: Config, bot, rules,
                 _sell_position(
                     db, cfg, bot, coin, price,
                     "time cap: 10 minutes without +12% or the stop",
+                    rpc_factory, real_executor, actions,
+                    feed=feed, prices_data=prices_data)
+                continue
+        # Rex time exit (rex only): in one minute, out the next.
+        # A position older than max_hold_seconds (60) sells ALL at
+        # market on the next loop pass, whatever the price — gain,
+        # loss or flat. It runs after the ladder so the +1000%
+        # backstop rung — which only fires on a 10x — still pays
+        # out first on the one path where it can fire. The
+        # position may have been closed by the rung, so it is
+        # re-read before firing. The loop ticks about every 30
+        # seconds, so the exit lands 60-90 seconds after the buy.
+        if kind == "rex":
+            if _positions(db, bot["id"]).get(coin) is None:
+                continue
+            opened_at = (pos["opened_at"]
+                         if "opened_at" in pos.keys() else None)
+            opened_ts = (_parse_scan_time(opened_at)
+                         if opened_at else None)
+            if (opened_ts is not None
+                    and now_ts - opened_ts
+                    > float(rules["max_hold_seconds"])):
+                _sell_position(
+                    db, cfg, bot, coin, price,
+                    "time exit: held about 1 minute — in one minute, "
+                    "out the next",
                     rpc_factory, real_executor, actions,
                     feed=feed, prices_data=prices_data)
                 continue
@@ -3186,6 +3290,46 @@ def _evaluate_rules_bot(db: sqlite3.Connection, cfg: Config, bot, rules,
                 continue
             ranked.append((gain, entry))
         ranked.sort(key=lambda item: item[0], reverse=True)
+    elif kind == "rex":
+        # Rex ranks by the 1-minute gain from the loop's own price
+        # marks (recorded + filled in above — the scan's change
+        # figures were nulled at the loop boundary, and the feed
+        # carries no 1-minute change at all). A coin gaining at
+        # least 5% in 1 minute is a candidate; the buy filter and
+        # the scam gate then decide, and the signal must still be
+        # passing on a second scan — NO BLIND TRADES. The
+        # four-part momentum gate is NOT applied here: it needs a
+        # positive 5-minute gain and 1-hour trend, and a coin
+        # spiking 5% in the last minute is routinely flat or down
+        # on those windows — the gate would block the entries Rex
+        # exists to catch. The buy filter's $1,000 5-minute
+        # volume and buys-beat-sells checks are the flow proof
+        # instead.
+        threshold = float(rules["buy"]["threshold_pct"])
+        held = set(_positions(db, bot["id"]))
+        for entry in trenches_data["candidates"]:
+            if entry["mint"] in held:
+                continue
+            gain = gain_1m_pct(db, bot["id"], entry["mint"],
+                               entry["price_usd"], now_ts)
+            if gain is None or gain < threshold:
+                continue
+            ok, why = passes_buy_filter(
+                entry, rules.get("buy_filter"), gain,
+                devnet_watchlist_active=(cfg.network == "devnet"))
+            if not ok:
+                filtered.append((gain, entry, why))
+                continue
+            # 2-scan confirmation: the signal must still be passing
+            # on a later scan. A one-scan spike never buys.
+            if not _signal_confirmed(db, bot["id"], entry["mint"],
+                                     gain, now_ts, interval):
+                filtered.append(
+                    (gain, entry,
+                     "signal not yet confirmed — first seen this scan"))
+                continue
+            ranked.append((gain, entry))
+        ranked.sort(key=lambda item: item[0], reverse=True)
     elif kind == "pit":
         # Pit ranks by the 5-minute gain from the loop's own price
         # marks (recorded + filled in above). A coin gaining 6.3%
@@ -3385,7 +3529,7 @@ def _evaluate_rules_bot(db: sqlite3.Connection, cfg: Config, bot, rules,
                 continue
             ranked.append((float(change), entry))
         ranked.sort(key=lambda item: item[0], reverse=True)
-    if kind in ("trenches", "scanner", "gnat", "pit", "middy"):
+    if kind in ("trenches", "scanner", "gnat", "pit", "middy", "rex"):
         if not ranked and filtered:
             # Every threshold-passing candidate failed the filter —
             # say so once, naming the strongest rejected coin.
@@ -3410,7 +3554,7 @@ def _evaluate_rules_bot(db: sqlite3.Connection, cfg: Config, bot, rules,
                                 "reason": "max open trades reached"})
                 max_open_hit = True
                 break
-            if kind in ("scanner", "gnat", "pit", "middy"):
+            if kind in ("scanner", "gnat", "pit", "middy", "rex"):
                 # Re-buy cooldown: a coin closed at a loss is not
                 # bought again for 30 minutes (5 minutes for Middy).
                 blocked_until = _cooldown_until(
@@ -3440,7 +3584,7 @@ def _evaluate_rules_bot(db: sqlite3.Connection, cfg: Config, bot, rules,
                 "sells_5m": entry.get("txns_m5_sells"),
                 "regime": detect_regime(entry, rules.get("regime")),
             }
-            if kind in ("scanner", "gnat", "pit", "middy"):
+            if kind in ("scanner", "gnat", "pit", "middy", "rex"):
                 # The signal features for the signal-outcome log:
                 # the triggering gain, the 5-minute volume ratio
                 # vs the hourly pace, the buyer ratio, and the
@@ -3465,7 +3609,9 @@ def _evaluate_rules_bot(db: sqlite3.Connection, cfg: Config, bot, rules,
                 except (TypeError, ValueError):
                     buyer_ratio = None
                 signals["gain_pct"] = float(_change)
-                signals["gain_window"] = ("5m" if kind in ("pit", "middy")
+                signals["gain_window"] = ("1m" if kind == "rex"
+                                          else "5m"
+                                          if kind in ("pit", "middy")
                                           else "3m")
                 signals["volume_ratio"] = volume_ratio
                 signals["buyer_ratio"] = buyer_ratio
@@ -4055,7 +4201,8 @@ def run_once(db: sqlite3.Connection, cfg: Config, price_fetcher=None,
     for bot in bots:
         rules, err = load_rules(bot)
         if rules is not None and rules["kind"] in ("trenches", "scanner",
-                                                  "gnat", "pit", "middy"):
+                                                  "gnat", "pit", "middy",
+                                                  "rex"):
             needs_trenches = True
             break
     if needs_trenches:

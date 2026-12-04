@@ -49,6 +49,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 MARK_WINDOW_SECONDS = 180
+MARK_WINDOW_1M_SECONDS = 60
 # How long price marks are kept: 65 minutes, so the loop's own
 # marks can answer the 1-hour trend (the momentum gate and the
 # regime check) as well as the 3/5-minute gains. Marks are the
@@ -656,6 +657,24 @@ def gain_3m_pct(db, bot_id: int, mint: str, price_now: float,
     """
     return gain_window_pct(db, bot_id, mint, price_now, now_ts,
                            MARK_WINDOW_SECONDS)
+
+
+def gain_1m_pct(db, bot_id: int, mint: str, price_now: float,
+                now_ts: float):
+    """% gain over the last 1 minute, from recorded marks (Rex).
+
+    Uses the latest mark at least 1 minute old. None when the coin
+    has not been tracked that long yet — no gain to judge, so no
+    buy. The same fail-closed shape as the 3-minute gain: a coin
+    the loop has watched for less than a minute cannot show a
+    1-minute gain, and a stream stall leaves no fresh marks, so
+    the window cannot be measured and no buy fires. The feed
+    itself carries no 1-minute change (DexScreener pairs give
+    m5/h1/h6/h24 only), so the loop's own marks are the only
+    source for this window — never a DexScreener figure.
+    """
+    return gain_window_pct(db, bot_id, mint, price_now, now_ts,
+                           MARK_WINDOW_1M_SECONDS)
 
 
 def top10_total(client, mint: str):

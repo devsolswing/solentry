@@ -42,8 +42,8 @@ from helpers import csrf, make_client, make_config, signup
 from tradingbot.coin_meta import metadata_pda
 from tradingbot.ledger import kind_wl_summary, record_trade
 from tradingbot.pumpfun import bonding_curve_pda
-from tradingbot.rules import (MIDDY_CATEGORY, MIDDY_NOTES, middy_ruleset,
-                              preset_bots, summarize_rules,
+from tradingbot.rules import (MIDDY_CATEGORY, MIDDY_NOTES, REX_CATEGORY,
+                              middy_ruleset, preset_bots, summarize_rules,
                               validate_ruleset)
 from tradingbot.silent_loop import (_after_sell, _middy_already_bought,
                                     _middy_buy_halt, _middy_buys_last_hour,
@@ -468,11 +468,15 @@ class TestMiddyRuleset(MiddyBase):
         self.assertEqual(
             cleaned["buy_filter"]["min_market_cap_usd"], 12000.0)
 
-    def test_preset_list_ends_with_middy(self):
+    def test_preset_list_ends_with_rex(self):
+        # Rex joined last (2026-12-03); Middy is now second-to-last.
         presets = preset_bots()
-        self.assertEqual(presets[-1]["key"], "middy")
-        self.assertEqual(presets[-1]["category"], MIDDY_CATEGORY)
-        self.assertEqual(presets[-1]["endpoint"], "bot_preset_middy")
+        self.assertEqual(presets[-1]["key"], "rex")
+        self.assertEqual(presets[-1]["category"], REX_CATEGORY)
+        self.assertEqual(presets[-1]["endpoint"], "bot_preset_rex")
+        self.assertEqual(presets[-2]["key"], "middy")
+        self.assertEqual(presets[-2]["category"], MIDDY_CATEGORY)
+        self.assertEqual(presets[-2]["endpoint"], "bot_preset_middy")
 
     def test_summary_is_honest_about_the_backstop(self):
         summary = summarize_rules(middy_ruleset())
