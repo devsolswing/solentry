@@ -51,7 +51,20 @@ Design (stream what you hold, pull what you discover):
 - Reconnect with jittered backoff + a heartbeat ping + a watchdog
   (45s of no data closes the socket and reconnects). On reconnect
   it resubscribes and backfills from direct chain reads, so no mint
-  is left showing a stale price as live.
+  is left showing a stale price as live. The reconnect is
+  self-healing, not just retrying: it connects FIRST with the
+  known subscription set (the 60s refresh inside the recv loop
+  adds new mints once the socket is live), so a degraded RPC can
+  no longer wedge the thread in pre-connect work the watchdog
+  cannot see; it fails a connection fast when its subscribes are
+  never confirmed (10s confirm deadline — a connection that is
+  connected but subscribed to nothing looks exactly like a quiet
+  market to the 45s watchdog); and the refresh thread alarms when
+  the stream thread itself has made no progress for 3 minutes.
+  Every reconnect attempt and its outcome is logged, and the
+  watchdog message counts CONFIRMED subscriptions, not desired
+  ones — so "subscribed to nothing" is visible in the logs instead
+  of hidden behind the desired count.
 
 Helius endpoints (official docs):
 - Mainnet: wss://mainnet.helius-rpc.com/?api-key=<api-key>
@@ -135,6 +148,24 @@ HEARTBEAT_SECONDS = 30.0
 # trips this too — a bounded reconnect + resubscribe + backfill,
 # not an error — and the 5s poll covers the gap.
 WATCHDOG_SILENCE_SECONDS = 45.0
+# After (re)connect, the server must confirm every subscription
+# within this long. A connection whose subscribes are never
+# confirmed (rejected, rate-limited, or silently dropped) looks
+# exactly like a quiet market to the 45s watchdog — the loop
+# would spin for hours, connected but subscribed to nothing.
+# The confirm deadline fails that connection fast instead of
+# waiting out the watchdog. Measured from when the recv loop
+# starts reading (after the backfill), so a slow backfill cannot
+# trip it spuriously.
+SUBSCRIBE_CONFIRM_SECONDS = 10.0
+# The refresh thread's alarm for the stream thread: if the stream
+# thread has made no progress for this long, the refresh thread
+# (which runs on its own clock) logs an error. The stream thread
+# updates its progress mark on every reconnect cycle and every
+# recv-loop iteration, so a thread wedged in pre-connect RPC work
+# — the one place the 45s watchdog cannot see — is loud instead
+# of silent. The alarm only logs; it never restarts anything.
+STREAM_THREAD_STALL_SECONDS = 180.0
 # Reconnect backoff: start at 1s, double to a 60s cap, jittered so
 # a fleet of restarts does not hammer Helius in lockstep.
 RECONNECT_BASE_SECONDS = 1.0
@@ -461,6 +492,21 @@ class HeliusStream:
         self._last_slot: dict = {}  # mint -> last processed slot
         self._last_message_at = 0.0
         self._next_req_id = 1
+        # (Re)connect bookkeeping for the self-healing reconnect
+        # (see _run / _recv_loop): when the current connection
+        # started being read, how many (re)connect attempts have
+        # run, and when the stream thread last made progress. The
+        # refresh thread reads _last_progress_at to alarm on a
+        # wedged stream thread. _confirm_logged is per connection.
+        self._connected_at = 0.0
+        self._connect_attempt = 0
+        self._last_progress_at = 0.0
+        self._last_stall_alarm_at = 0.0
+        self._confirm_logged = False
+        # mint -> last subscribe error (see _handle_message): a
+        # subscribe the server rejected stays visible here instead
+        # of sitting silently unconfirmed.
+        self._subscribe_errors: dict = {}
 
     # --- lifecycle ------------------------------------------------------
     @property
@@ -469,11 +515,52 @@ class HeliusStream:
         allows it. No key = off, and nothing else changes."""
         return bool(self._api_key) and bool(self._stream_flag)
 
+    def status(self) -> dict:
+        """Live stream health for logs/diagnostics: desired vs
+        confirmed subscriptions, pending confirmations, and the
+        last message / last progress timestamps. A healthy stream
+        has confirmed == desired and a recent last_message_at; a
+        connection that never confirms shows pending > 0, and a
+        wedged thread shows a stale last_progress_at."""
+        return {
+            "enabled": self.enabled,
+            "connected": self._ws is not None,
+            "connect_attempt": self._connect_attempt,
+            "desired_curve": len(self._subs),
+            "desired_pool": len(self._pools),
+            "confirmed_curve": self._confirmed_curve_count(),
+            "confirmed_pool": self._confirmed_pool_count(),
+            "pending": len(self._pending_req),
+            "subscribe_errors": dict(self._subscribe_errors),
+            "last_message_at": self._last_message_at,
+            "last_progress_at": self._last_progress_at,
+        }
+
+    def _confirmed_curve_count(self) -> int:
+        """Curve subscriptions the server has confirmed (a sub id
+        recorded for the mint)."""
+        return len(self._mint_sub_id)
+
+    def _confirmed_pool_count(self) -> int:
+        """Pool subscriptions the server has confirmed — a pool
+        mint counts only when BOTH vaults confirmed."""
+        return len([m for m in self._pools
+                    if len(self._mint_vault_sub_id.get(m, {})) == 2])
+
+    def _awaiting_confirmation(self, mint: str) -> bool:
+        """True when a subscribe request for the mint is still
+        unanswered (curve or pool vault)."""
+        for kind in self._pending_req.values():
+            if kind[1] == mint:
+                return True
+        return False
+
     def start(self) -> None:
         if self._started or not self.enabled:
             return
         self._started = True
         self._stop.clear()
+        self._last_progress_at = self._time()
         self._thread = threading.Thread(target=self._run, daemon=True,
                                         name="helius-stream")
         self._thread.start()
@@ -503,11 +590,53 @@ class HeliusStream:
             self._stop.wait(STALE_REFRESH_SECONDS)
             if self._stop.is_set():
                 break
+            self._check_stream_thread_progress()
             try:
                 self._refresh_stale_mints()
             except Exception as exc:  # never kill the refresh thread
                 log.warning("[helius-stream] timer refresh failed: "
                             "%s", exc)
+
+    def _check_stream_thread_progress(
+            self, now: float | None = None) -> bool:
+        """Alarm (logged, throttled) when the stream thread has
+        made no progress for STREAM_THREAD_STALL_SECONDS. The
+        refresh thread runs on its own clock, so it is the one
+        witness when the stream thread wedges somewhere the 45s
+        watchdog cannot see (pre-connect RPC work, a slow
+        backfill) — without this, the wedge is silent: the last
+        log line is a "connection error" warning and then nothing,
+        exactly the Dec 4 stall (last warning 08:18, feed dead
+        until a manual restart at 09:00). Returns True when an
+        alarm was logged. Never raises; the alarm only logs, it
+        never restarts anything."""
+        if not self._started:
+            return False
+        thread = self._thread
+        if thread is None or not thread.is_alive():
+            return False
+        now = self._time() if now is None else now
+        last = self._last_progress_at
+        if not last or now - last < STREAM_THREAD_STALL_SECONDS:
+            return False
+        if now - self._last_stall_alarm_at < \
+                STREAM_THREAD_STALL_SECONDS:
+            return False
+        self._last_stall_alarm_at = now
+        log.error("[helius-stream] stream thread stalled: no "
+                  "progress for %.0fs (last message %.0fs ago, "
+                  "%d curve + %d pool desired, %d confirmed, "
+                  "%d pending) — the socket watchdog cannot see "
+                  "this; restart the service if it does not "
+                  "recover",
+                  now - last,
+                  now - self._last_message_at
+                  if self._last_message_at else -1,
+                  len(self._subs), len(self._pools),
+                  self._confirmed_curve_count()
+                  + self._confirmed_pool_count(),
+                  len(self._pending_req))
+        return True
 
     def stop(self) -> None:
         self._stop.set()
@@ -623,6 +752,43 @@ class HeliusStream:
                          "no discoverable pool — no price", mint)
         for mint in sorted(current - desired):
             self._drop_mint(mint, "no longer held/watched", ws=ws)
+        if ws is not None:
+            self._resubscribe_unconfirmed(ws)
+
+    def _resubscribe_unconfirmed(self, ws) -> None:
+        """Re-send subscribes for desired mints that are neither
+        confirmed nor awaiting confirmation — a subscribe the
+        server rejected (or never answered) is retried on the live
+        socket instead of waiting for the next reconnect. Called
+        from the subscription refresh when a socket is live."""
+        for mint in sorted(self._subs):
+            if mint in self._mint_sub_id:
+                continue
+            if self._awaiting_confirmation(mint):
+                continue
+            try:
+                self._send_subscribe(ws, mint)
+                log.info("[helius-stream] re-subscribing unconfirmed "
+                         "%s", mint)
+            except Exception as exc:
+                log.warning("[helius-stream] re-subscribe failed for "
+                            "%s: %s", mint, exc)
+        for mint in sorted(self._pools):
+            confirmed = self._mint_vault_sub_id.get(mint, {})
+            pool = self._pools[mint]
+            for vault in (pool["base_vault"], pool["quote_vault"]):
+                if vault in confirmed:
+                    continue
+                if any(kind[0] == "vault" and kind[2] == vault
+                       for kind in self._pending_req.values()):
+                    continue
+                try:
+                    self._send_subscribe_vault(ws, mint, vault)
+                    log.info("[helius-stream] re-subscribing "
+                             "unconfirmed vault %s (%s)", vault, mint)
+                except Exception as exc:
+                    log.warning("[helius-stream] vault re-subscribe "
+                                "failed for %s: %s", mint, exc)
 
     def _find_pool(self, mint: str) -> dict | None:
         """Find a graduated mint's Raydium pool through Helius
@@ -655,19 +821,23 @@ class HeliusStream:
                 return False
         return True
 
+    def _send_subscribe_vault(self, ws, mint: str, vault: str) -> None:
+        """Subscribe to one pool-vault account."""
+        req_id = self._next_req_id
+        self._next_req_id += 1
+        ws.send(json.dumps(
+            {"jsonrpc": "2.0", "id": req_id,
+             "method": "accountSubscribe",
+             "params": [vault,
+                        {"encoding": SUBSCRIBE_ENCODING,
+                         "commitment": SUBSCRIBE_COMMITMENT}]}))
+        self._pending_req[req_id] = ("vault", mint, vault)
+
     def _send_subscribe_pool(self, ws, mint: str) -> None:
         """Subscribe to a pool's base + quote vault accounts."""
         pool = self._pools[mint]
         for vault in (pool["base_vault"], pool["quote_vault"]):
-            req_id = self._next_req_id
-            self._next_req_id += 1
-            ws.send(json.dumps(
-                {"jsonrpc": "2.0", "id": req_id,
-                 "method": "accountSubscribe",
-                 "params": [vault,
-                            {"encoding": SUBSCRIBE_ENCODING,
-                             "commitment": SUBSCRIBE_COMMITMENT}]}))
-            self._pending_req[req_id] = ("vault", mint, vault)
+            self._send_subscribe_vault(ws, mint, vault)
 
     def _drop_mint(self, mint: str, reason: str, ws=None) -> None:
         """Stop streaming a mint: unsubscribe when connected and
@@ -738,6 +908,7 @@ class HeliusStream:
         self._mint_sub_id = {}
         self._vault_sub_id = {}
         self._mint_vault_sub_id = {}
+        self._confirm_logged = False
         for mint in sorted(self._subs):
             self._send_subscribe(ws, mint)
         for mint in sorted(self._pools):
@@ -919,13 +1090,34 @@ class HeliusStream:
         while not self._stop.is_set():
             ws = None
             try:
-                self._refresh_subscriptions()
+                self._last_progress_at = self._time()
+                self._connect_attempt += 1
+                log.info("[helius-stream] (re)connect attempt %d "
+                         "(desired: %d curve + %d pool)",
+                         self._connect_attempt, len(self._subs),
+                         len(self._pools))
                 if not self._subs and not self._pools:
-                    # Nothing to stream: idle until the set changes.
-                    self._sleep(SUBSCRIPTION_REFRESH_SECONDS)
-                    continue
+                    # Nothing to stream yet: discover the set first
+                    # (curve checks + pool lookups), then idle when
+                    # there is still nothing to watch. The refresh
+                    # happens ONLY here — once the set is known the
+                    # loop connects first and lets the 60s refresh
+                    # inside _recv_loop add new mints, so a
+                    # degraded RPC can no longer wedge the
+                    # reconnect between the watchdog firing and the
+                    # next connect (the Dec 4 stall: warnings
+                    # stopped at 08:18 with the feed dead until a
+                    # manual restart, because the thread was stuck
+                    # in pre-connect work the watchdog cannot see).
+                    self._refresh_subscriptions()
+                    if not self._subs and not self._pools:
+                        # Nothing to stream: idle until the set changes.
+                        self._sleep(SUBSCRIPTION_REFRESH_SECONDS)
+                        continue
                 ws = self._connect()
+                self._last_progress_at = self._time()
                 self._backfill()
+                self._last_progress_at = self._time()
                 backoff = RECONNECT_BASE_SECONDS
                 self._recv_loop(ws)
             except Exception as exc:
@@ -953,6 +1145,9 @@ class HeliusStream:
         except Exception:
             pass
         now = self._time()
+        # The confirm deadline runs from here — after the backfill,
+        # so a slow backfill cannot trip it spuriously.
+        self._connected_at = now
         next_ping_at = now + HEARTBEAT_SECONDS
         next_refresh_at = now + SUBSCRIPTION_REFRESH_SECONDS
         while not self._stop.is_set():
@@ -960,6 +1155,7 @@ class HeliusStream:
                 raw = ws.recv()
             except websocket.WebSocketTimeoutException:
                 now = self._time()
+                self._last_progress_at = now
                 if now >= next_ping_at:
                     try:
                         ws.ping()
@@ -967,13 +1163,31 @@ class HeliusStream:
                         raise ConnectionError(
                             "ping failed: %s" % exc)
                     next_ping_at = now + HEARTBEAT_SECONDS
+                if self._pending_req and now - self._connected_at > \
+                        SUBSCRIBE_CONFIRM_SECONDS:
+                    # Connected but subscribed to nothing: the
+                    # server never confirmed the subscribes
+                    # (rejected, rate-limited, or silently
+                    # dropped). Fail fast instead of waiting out
+                    # the 45s watchdog on a dead subscription set.
+                    raise ConnectionError(
+                        "subscriptions unconfirmed after %.0fs "
+                        "(%d pending, %d curve + %d pool confirmed)"
+                        % (SUBSCRIBE_CONFIRM_SECONDS,
+                           len(self._pending_req),
+                           self._confirmed_curve_count(),
+                           self._confirmed_pool_count()))
                 if now - self._last_message_at > \
                         WATCHDOG_SILENCE_SECONDS:
                     raise ConnectionError(
                         "no stream data for %.0fs "
-                        "(%d curve + %d pool subscriptions)"
+                        "(%d/%d curve + %d/%d pool subscriptions "
+                        "confirmed)"
                         % (WATCHDOG_SILENCE_SECONDS,
-                           len(self._subs), len(self._pools)))
+                           self._confirmed_curve_count(),
+                           len(self._subs),
+                           self._confirmed_pool_count(),
+                           len(self._pools)))
                 if now >= next_refresh_at:
                     self._refresh_subscriptions(ws)
                     next_refresh_at = now + SUBSCRIPTION_REFRESH_SECONDS
@@ -982,6 +1196,7 @@ class HeliusStream:
                 raise ConnectionError("socket closed: %s" % exc)
             now = self._time()
             self._last_message_at = now
+            self._last_progress_at = now
             if isinstance(raw, bytes):
                 raw = raw.decode("utf-8", "replace")
             self._handle_message(raw, now=now)
@@ -1014,15 +1229,42 @@ class HeliusStream:
                 mint = pending[1]
                 self._sub_id[result] = mint
                 self._mint_sub_id[mint] = result
+                self._subscribe_errors.pop(mint, None)
             elif pending[0] == "vault":
                 _kind, mint, vault = pending
                 self._vault_sub_id[result] = (mint, vault)
                 self._mint_vault_sub_id.setdefault(
                     mint, {})[vault] = result
+                self._subscribe_errors.pop(mint, None)
+            if not self._pending_req and not self._confirm_logged:
+                # Every subscribe on this connection is confirmed:
+                # the socket is actually subscribed, not just
+                # connected. Without this line the logs cannot tell
+                # "subscribed, quiet market" from "connected but
+                # subscribed to nothing".
+                self._confirm_logged = True
+                log.info("[helius-stream] subscriptions confirmed "
+                         "(%d curve + %d pool)",
+                         self._confirmed_curve_count(),
+                         self._confirmed_pool_count())
             return
         if "error" in msg:
-            log.warning("[helius-stream] error message: %s",
-                        msg.get("error"))
+            err = msg.get("error")
+            pending = self._pending_req.pop(msg.get("id"), None)
+            if pending is not None:
+                # A subscribe the server rejected: say which mint
+                # and why. The mint stays desired but unconfirmed,
+                # so the 60s refresh re-sends it (see
+                # _resubscribe_unconfirmed) and the confirm
+                # deadline fails the connection fast when nothing
+                # confirms at all — instead of sitting silently
+                # subscribed-to-nothing until the 45s watchdog.
+                mint = pending[1]
+                self._subscribe_errors[mint] = str(err)
+                log.warning("[helius-stream] subscribe rejected for "
+                            "%s: %s", mint, err)
+            else:
+                log.warning("[helius-stream] error message: %s", err)
 
     def _handle_account_notification(self, params: dict,
                                      now: float | None = None) -> bool:

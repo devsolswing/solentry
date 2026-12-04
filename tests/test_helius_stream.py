@@ -66,6 +66,39 @@ def _curve_b64(vt, vs, complete=False):
     return base64.b64encode(_curve_bytes(vt, vs, complete)).decode()
 
 
+def _confirmation(req_id, sub_id):
+    """A subscription-confirmation reply for request req_id."""
+    return json.dumps({"jsonrpc": "2.0", "result": sub_id,
+                       "id": req_id})
+
+
+def _subscribe_error(req_id, message="rate limited"):
+    """A rejected-subscribe reply for request req_id."""
+    return json.dumps({"jsonrpc": "2.0",
+                       "error": {"code": -32000, "message": message},
+                       "id": req_id})
+
+
+class SlowRpc:
+    """get_account_info sleeps (proving the reconnect path never
+    calls it); get_multiple_accounts answers at once (backfill)."""
+
+    def __init__(self, delay=5.0):
+        self.delay = delay
+        self.account_info_calls = 0
+
+    def get_account_info(self, pubkey):
+        self.account_info_calls += 1
+        time.sleep(self.delay)
+        return {"data": _live_curve(), "lamports": 1000,
+                "executable": False, "owner": "pump"}
+
+    def get_multiple_accounts(self, pubkeys):
+        return {p: {"data": _live_curve(), "lamports": 1000,
+                    "executable": False, "owner": "pump"}
+                for p in pubkeys}
+
+
 class FakeRpc:
     """get_account_info / get_multiple_accounts, returning one
     canned curve for any address."""
@@ -484,6 +517,9 @@ class TestReconnect(unittest.TestCase):
                 mock.patch.object(streaming_mod,
                                   "WATCHDOG_SILENCE_SECONDS", 3600.0), \
                 mock.patch.object(streaming_mod,
+                                  "SUBSCRIBE_CONFIRM_SECONDS",
+                                  3600.0), \
+                mock.patch.object(streaming_mod,
                                   "SUBSCRIPTION_REFRESH_SECONDS",
                                   3600.0), \
                 mock.patch.object(stream, "_backfill") as backfill:
@@ -523,6 +559,237 @@ class TestReconnect(unittest.TestCase):
             stream._thread.join(timeout=5)
         self.assertEqual(self.created, [])
         self.assertFalse(stream._thread.is_alive())
+
+
+class TestStreamReconnectFix(unittest.TestCase):
+    """Dec 4 stall: the stream stayed dead for hours with the
+    watchdog firing, then the warnings stopped entirely — two
+    holes in the reconnect: subscribes were never confirmed
+    (invisible — the watchdog counted desired, not confirmed),
+    and the thread could wedge in pre-connect RPC work the
+    watchdog cannot see."""
+
+    def setUp(self):
+        self.feed = LiveFeed()
+        self.feed.ingest("SOL", SOL_PRICE, "jupiter")
+        self.cfg = Config(env={"NETWORK": "mainnet",
+                               "HELIUS_API_KEY": "k",
+                               "SESSION_SECRET": "x", "ENCRYPTION_KEY": "y"})
+        self.created = []
+        self.scripts = []
+        self.stream = None
+
+    def tearDown(self):
+        if self.stream is not None:
+            try:
+                self.stream.stop()
+                thread = self.stream._thread
+                if thread is not None:
+                    thread.join(timeout=5)
+            except Exception:
+                pass
+
+    def _ws_factory(self, url, timeout=None):
+        ws = FakeWS(self.scripts.pop(0) if self.scripts else [])
+        self.created.append(ws)
+        return ws
+
+    def _stream(self, rpc_factory):
+        stream = HeliusStream(
+            self.feed, self.cfg, ws_factory=self._ws_factory,
+            rpc_factory=rpc_factory)
+        self.stream = stream
+        return stream
+
+    def _wait_until(self, cond, timeout=10.0):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if cond():
+                return True
+            time.sleep(0.05)
+        return cond()
+
+    def test_watchdog_reconnect_resumes_ticks(self):
+        self.feed.subscribe_mint(GATE_MAINNET)
+        # Connection 1: confirms, delivers one tick, then goes
+        # quiet until the watchdog fires. Connection 2: confirms
+        # and delivers a tick at a slightly different price — the
+        # feed must carry the resumed socket's tick, not just the
+        # backfill's re-read of the old price.
+        b_price = (30_000_000_000 / 1_000_000_000_000_000) \
+            * 1e-3 * SOL_PRICE
+        self.scripts = [
+            [("msg", _confirmation(1, 42)),
+             ("msg", _notification(42, 100, _curve_b64(
+                 1_073_000_000_000_000, 30_000_000_000))),
+             ("timeout", None)] + [("timeout", None)] * 40,
+            [("msg", _confirmation(2, 43)),
+             ("msg", _notification(43, 200, _curve_b64(
+                 1_000_000_000_000_000, 30_000_000_000))),
+             ("timeout", None)] + [("timeout", None)] * 40,
+        ]
+        stream = self._stream(lambda url: FakeRpc(_live_curve()))
+        with mock.patch.object(streaming_mod,
+                               "RECONNECT_BASE_SECONDS", 0.01), \
+                mock.patch.object(streaming_mod,
+                                  "RECONNECT_MAX_SECONDS", 0.02), \
+                mock.patch.object(streaming_mod,
+                                  "WATCHDOG_SILENCE_SECONDS", 0.2), \
+                mock.patch.object(streaming_mod,
+                                  "SUBSCRIPTION_REFRESH_SECONDS",
+                                  3600.0):
+            stream.start()
+            self.assertTrue(self._wait_until(
+                lambda: len(self.created) >= 2, timeout=10),
+                "stream did not reconnect after the watchdog fired")
+            self.assertTrue(self._wait_until(
+                lambda: abs(self.feed.snapshot(
+                    [GATE_MAINNET]).get(GATE_MAINNET, {})
+                    .get("price", 0) - b_price) < 1e-12, timeout=10),
+                "resumed socket delivered no tick")
+            for ws in self.created[:2]:
+                subs = [json.loads(s) for s in ws.sent
+                        if json.loads(s).get("method")
+                        == "accountSubscribe"]
+                self.assertEqual(len(subs), 1)
+
+    def test_unconfirmed_subscriptions_reconnect_fast(self):
+        self.feed.subscribe_mint(GATE_MAINNET)
+        # The server never confirms the subscribe: the old code
+        # waited out the full 45s watchdog on a connection that
+        # was subscribed to nothing. The confirm deadline must
+        # fail it fast instead.
+        self.scripts = [
+            [("timeout", None)] * 200,
+            [("msg", _confirmation(2, 43)),
+             ("msg", _notification(43, 200, _curve_b64(
+                 1_073_000_000_000_000, 30_000_000_000))),
+             ("timeout", None)] + [("timeout", None)] * 40,
+        ]
+        stream = self._stream(lambda url: FakeRpc(_live_curve()))
+        with mock.patch.object(streaming_mod,
+                               "RECONNECT_BASE_SECONDS", 0.01), \
+                mock.patch.object(streaming_mod,
+                                  "RECONNECT_MAX_SECONDS", 0.02), \
+                mock.patch.object(streaming_mod,
+                                  "WATCHDOG_SILENCE_SECONDS", 3600.0), \
+                mock.patch.object(streaming_mod,
+                                  "SUBSCRIPTION_REFRESH_SECONDS",
+                                  3600.0), \
+                mock.patch.object(streaming_mod,
+                                  "SUBSCRIBE_CONFIRM_SECONDS", 0.2):
+            started = time.time()
+            stream.start()
+            self.assertTrue(self._wait_until(
+                lambda: len(self.created) >= 2, timeout=10),
+                "stream did not reconnect on unconfirmed subscribes")
+            self.assertLess(time.time() - started, 5.0,
+                            "confirm deadline did not fail fast")
+
+    def test_subscribe_error_logged_and_retried(self):
+        self.feed.subscribe_mint(GATE_MAINNET)
+        # The server rejects the subscribe: the old code logged a
+        # bare "error message" with no mint and left the mint
+        # sitting unconfirmed. The rejection must name the mint,
+        # and the refresh must re-send the subscribe.
+        self.scripts = [
+            [("msg", _subscribe_error(1)),
+             ("timeout", None)] + [("timeout", None)] * 100,
+        ]
+        stream = self._stream(lambda url: FakeRpc(_live_curve()))
+        with mock.patch.object(streaming_mod,
+                               "RECONNECT_BASE_SECONDS", 0.01), \
+                mock.patch.object(streaming_mod,
+                                  "RECONNECT_MAX_SECONDS", 0.02), \
+                mock.patch.object(streaming_mod,
+                                  "WATCHDOG_SILENCE_SECONDS", 3600.0), \
+                mock.patch.object(streaming_mod,
+                                  "SUBSCRIPTION_REFRESH_SECONDS", 0.1), \
+                mock.patch.object(streaming_mod,
+                                  "SUBSCRIBE_CONFIRM_SECONDS", 3600.0):
+            stream.start()
+            self.assertTrue(self._wait_until(
+                lambda: GATE_MAINNET in stream._subscribe_errors,
+                timeout=5), "subscribe rejection was not recorded")
+            self.assertTrue(self._wait_until(
+                lambda: len([s for s in self.created[0].sent
+                             if json.loads(s).get("method")
+                             == "accountSubscribe"]) >= 2,
+                timeout=5),
+                "rejected subscribe was not re-sent")
+
+    def test_reconnect_skips_preconnect_refresh(self):
+        # A second mint joins the watched set while the first
+        # connection is up. The old code ran a curve check per new
+        # mint before every (re)connect, so a degraded RPC wedged
+        # the reconnect where the watchdog cannot see it. The new
+        # code connects first with the known set.
+        self.feed.subscribe_mint(GATE_MAINNET)
+        self.feed.subscribe_mint(GATE_DEVNET)
+        rpc = SlowRpc(delay=5.0)
+        stream = self._stream(lambda url: rpc)
+        stream._subs[GATE_MAINNET] = "curveaddr"
+        self.scripts = [
+            [("raise", websocket.WebSocketConnectionClosedException(
+                "dropped"))],
+            [("msg", _confirmation(2, 43)),
+             ("msg", _notification(43, 200, _curve_b64(
+                 1_073_000_000_000_000, 30_000_000_000))),
+             ("timeout", None)] + [("timeout", None)] * 40,
+        ]
+        with mock.patch.object(streaming_mod,
+                               "RECONNECT_BASE_SECONDS", 0.01), \
+                mock.patch.object(streaming_mod,
+                                  "RECONNECT_MAX_SECONDS", 0.02), \
+                mock.patch.object(streaming_mod,
+                                  "WATCHDOG_SILENCE_SECONDS", 3600.0), \
+                mock.patch.object(streaming_mod,
+                                  "SUBSCRIPTION_REFRESH_SECONDS",
+                                  3600.0), \
+                mock.patch.object(streaming_mod,
+                                  "SUBSCRIBE_CONFIRM_SECONDS", 3600.0):
+            started = time.time()
+            stream.start()
+            self.assertTrue(self._wait_until(
+                lambda: len(self.created) >= 2, timeout=10),
+                "stream did not reconnect")
+            self.assertLess(time.time() - started, 3.0,
+                            "reconnect waited on slow RPC first")
+            self.assertEqual(rpc.account_info_calls, 0,
+                             "reconnect ran curve checks before "
+                             "connecting")
+
+    def test_refresh_thread_alarms_on_stalled_stream_thread(self):
+        stream = self._stream(lambda url: FakeRpc(_live_curve()))
+        # Fake a live stream thread that stopped progressing.
+        worker = threading.Thread(target=lambda: time.sleep(2))
+        worker.start()
+        stream._started = True
+        stream._thread = worker
+        stream._last_progress_at = time.time() - 1000.0
+        try:
+            with self.assertLogs("tradingbot.streaming",
+                                 level="ERROR") as logs:
+                self.assertTrue(
+                    stream._check_stream_thread_progress())
+            self.assertTrue(any("stream thread stalled" in line
+                                for line in logs.output))
+            # Throttled: a second check inside the interval stays
+            # quiet (asserted on the return value, not the logs).
+            self.assertFalse(stream._check_stream_thread_progress())
+        finally:
+            worker.join(timeout=5)
+            stream._started = False
+
+    def test_status_reports_confirmed_vs_desired(self):
+        stream = self._stream(lambda url: FakeRpc(_live_curve()))
+        stream._subs[GATE_MAINNET] = "curveaddr"
+        status = stream.status()
+        self.assertEqual(status["desired_curve"], 1)
+        self.assertEqual(status["confirmed_curve"], 0)
+        self.assertEqual(status["pending"], 0)
+        stream._mint_sub_id[GATE_MAINNET] = 42
+        self.assertEqual(stream.status()["confirmed_curve"], 1)
 
 
 class TestBackfill(unittest.TestCase):
