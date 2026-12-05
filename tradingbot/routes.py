@@ -109,6 +109,7 @@ from .solana import (SolanaRpcClient, base58_encode,
                      rpc_client_for_config, rpc_client_for_url,
                      sol_to_lamports)
 from .streaming import (SOL_MAX_AGE_SECONDS,
+                        chain_dead_coin_reason,
                         chain_price_usd_for_mints,
                         sol_rate_for_conversion)
 from .trenches import (fetch_mint_identities, fetch_trenches_scan)
@@ -730,6 +731,30 @@ def _chain_prices_for_mints(app, mints) -> dict:
         log.warning("[price-fallback] _chain_prices_for_mints: "
                     "chain read failed: %s", exc)
         return {}
+
+
+def _coin_dead_reason(app, coin: str) -> str | None:
+    """Why `coin` is positively unpriceable, or None. A reason
+    means the chain reads SUCCEEDED and showed the coin cannot
+    be priced (drained curve, graduated with no live pool,
+    missing/unreadable curve, drained pool). None means the coin
+    prices fine or the reads failed — None never authorises a $0
+    exit, so a transient RPC blip can never zero out a live
+    coin. Paper-only caller: _paper_sell_for. Never raises."""
+    if not coin or app is None:
+        return None
+    try:
+        client = rpc_client_for_config(_cfg(app))
+    except Exception as exc:
+        log.warning("[paper-zero-exit] _coin_dead_reason: RPC "
+                    "client unavailable: %s", exc)
+        return None
+    try:
+        return chain_dead_coin_reason(client, coin)
+    except Exception as exc:
+        log.warning("[paper-zero-exit] _coin_dead_reason: dead-coin "
+                    "check failed: %s", exc)
+        return None
 
 
 def _snapshot_price_map(app, user_id: int) -> dict:
@@ -5597,8 +5622,44 @@ def register_routes(app: Flask) -> None:
             return {"ok": False,
                     "message": "Amount must be more than 0."}
         if price is None:
-            return {"ok": False,
-                    "message": "Price unavailable right now."}
+            # No price at all: either the reads failed, or the
+            # coin is genuinely dead. Only a POSITIVE dead-coin
+            # finding — the chain reads succeeded and showed the
+            # coin cannot be priced — unlocks the $0 exit below.
+            # A failed read still refuses, so a live coin is never
+            # zeroed out by a blip.
+            reason = _coin_dead_reason(app, coin)
+            if reason is None:
+                return {"ok": False,
+                        "message": "Price unavailable right now."}
+            # Dead coin, paper only: sell the holding at $0.00
+            # and clear it, instead of leaving the user stuck
+            # with a coin that can never sell. $0 is the true
+            # value of a drained coin, and paper money is fake,
+            # so there is no real-money risk. The real sell path
+            # never calls this helper, and keeps refusing when
+            # there is no price.
+            try:
+                usd = ledger_sell(db, user["id"], coin_id, amount,
+                                  0.0, _now(),
+                                  exit_reason="dead coin — worth $0")
+            except InsufficientHolding:
+                return {"ok": False,
+                        "message": "You don't hold that much."}
+            _log(app, user["id"], "paper_sell",
+                 f"Sold {amount:.4f} {coin_id} for $0.00 (paper — "
+                 f"dead coin, {reason}; no price available).",
+                 "paper")
+            _record_pnl_snapshot(
+                app, user["id"],
+                _snapshot_price_map(app, user["id"]))
+            cash = _paper(app, user["id"])
+            return {"ok": True,
+                    "message": f"Sold {amount:.4f} {coin_id} for "
+                               f"$0.00 (paper — dead coin, worth "
+                               f"$0).",
+                    "amount": amount, "usd": 0.0, "cash": cash,
+                    "coin": coin_id}
         try:
             usd = ledger_sell(db, user["id"], coin_id, amount, price,
                               _now(), exit_reason="manual sell")

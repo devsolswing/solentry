@@ -259,27 +259,12 @@ def _token_account_amount(data: bytes) -> int | None:
         return None
 
 
-def find_raydium_pool(client, mint: str) -> dict | None:
-    """A graduated mint's Raydium pool, through Helius alone:
-    getProgramAccounts on the AMM program with a memcmp filter on
-    the pool's baseMint. Returns {"pool", "base_vault",
-    "quote_vault", "base_decimals", "quote_decimals"}, or None when
-    no pool is found, the RPC fails, or the data does not parse.
-    None means "no data" for this coin — never a guessed pool.
-    Takes the first pool quoted in wSOL (a pump.fun graduation
-    creates one pool per mint); a mint with several pools prices
-    from the first. The AMM v4 layout offsets are NOT verified
-    against a live pool in this build — a wrong offset fails safe
-    (no pool found, never a wrong price)."""
-    try:
-        accounts = client.get_program_accounts(
-            RAYDIUM_AMM_PROGRAM,
-            [{"memcmp": {"offset": RAYDIUM_POOL_BASE_MINT_OFFSET,
-                         "bytes": mint}}])
-    except Exception as exc:
-        log.warning("[helius-stream] pool lookup failed for %s: %s",
-                    mint, exc)
-        return None
+def _parse_raydium_pool_accounts(accounts, mint: str) -> dict | None:
+    """First wSOL-quoted Raydium pool for `mint` in a
+    getProgramAccounts result, or None when no entry parses as
+    one. Pure parsing — an RPC failure is the caller's problem,
+    not this function's: callers that must tell "no pool" apart
+    from "the read failed" keep the RPC call themselves."""
     for entry in accounts or []:
         data = (entry.get("account") or {}).get("data") or b""
         if len(data) < RAYDIUM_POOL_BASE_MINT_OFFSET + 64:
@@ -320,6 +305,30 @@ def find_raydium_pool(client, mint: str) -> dict | None:
                 "base_decimals": base_decimals,
                 "quote_decimals": quote_decimals}
     return None
+
+
+def find_raydium_pool(client, mint: str) -> dict | None:
+    """A graduated mint's Raydium pool, through Helius alone:
+    getProgramAccounts on the AMM program with a memcmp filter on
+    the pool's baseMint. Returns {"pool", "base_vault",
+    "quote_vault", "base_decimals", "quote_decimals"}, or None when
+    no pool is found, the RPC fails, or the data does not parse.
+    None means "no data" for this coin — never a guessed pool.
+    Takes the first pool quoted in wSOL (a pump.fun graduation
+    creates one pool per mint); a mint with several pools prices
+    from the first. The AMM v4 layout offsets are NOT verified
+    against a live pool in this build — a wrong offset fails safe
+    (no pool found, never a wrong price)."""
+    try:
+        accounts = client.get_program_accounts(
+            RAYDIUM_AMM_PROGRAM,
+            [{"memcmp": {"offset": RAYDIUM_POOL_BASE_MINT_OFFSET,
+                         "bytes": mint}}])
+    except Exception as exc:
+        log.warning("[helius-stream] pool lookup failed for %s: %s",
+                    mint, exc)
+        return None
+    return _parse_raydium_pool_accounts(accounts, mint)
 
 
 def pool_price_sol(pool: dict, vault_amounts: dict) -> float | None:
@@ -431,6 +440,82 @@ def chain_price_usd_for_mints(client, mints,
         if math.isfinite(price) and price > 0:
             out[mint] = price
     return out
+
+
+def chain_dead_coin_reason(client, mint: str) -> str | None:
+    """Why `mint` is positively unpriceable from the chain, or
+    None. A reason is returned ONLY when the reads SUCCEEDED and
+    show the coin cannot be priced — a drained bonding curve, a
+    graduated coin with no live Raydium pool, a missing or
+    unreadable curve account with no pool behind it, or a pool
+    whose vaults are empty. None means the coin prices fine OR
+    any read failed (RPC error, bad response): None never
+    authorises treating the coin as worth $0, so a transient
+    blip can never zero out a live coin. Never raises. The
+    paper $0 exit is the only caller — it re-checks the chain at
+    sell time instead of trusting the earlier pricing attempt,
+    which cannot tell a failed read from a dead coin."""
+    try:
+        addr, _ = bonding_curve_pda(mint)
+    except Exception:
+        return None
+    try:
+        infos = client.get_multiple_accounts([addr])
+    except Exception as exc:
+        log.warning("[helius-stream] dead-coin check: curve read "
+                    "failed for %s: %s", mint, exc)
+        return None
+    try:
+        info = (infos or {}).get(addr)
+        if info is None:
+            base = "curve-missing"
+        else:
+            try:
+                curve = parse_bonding_curve(info.get("data") or b"")
+            except ValueError:
+                base = "curve-unreadable"
+            else:
+                if curve.get("complete"):
+                    base = "graduated"
+                elif curve_spot_price_sol(curve) is not None:
+                    return None
+                else:
+                    base = "drained"
+        try:
+            accounts = client.get_program_accounts(
+                RAYDIUM_AMM_PROGRAM,
+                [{"memcmp": {"offset": RAYDIUM_POOL_BASE_MINT_OFFSET,
+                             "bytes": mint}}])
+        except Exception as exc:
+            log.warning("[helius-stream] dead-coin check: pool "
+                        "lookup failed for %s: %s", mint, exc)
+            return None
+        pool = _parse_raydium_pool_accounts(accounts, mint)
+        if pool is None:
+            if base == "graduated":
+                return "graduated-no-pool"
+            return base
+        try:
+            vault_infos = client.get_multiple_accounts(
+                [pool["base_vault"], pool["quote_vault"]])
+        except Exception as exc:
+            log.warning("[helius-stream] dead-coin check: vault "
+                        "read failed for %s: %s", mint, exc)
+            return None
+        amounts: dict = {}
+        for vault, vault_info in (vault_infos or {}).items():
+            if vault_info is None:
+                continue
+            amount = _token_account_amount(vault_info.get("data") or b"")
+            if amount is not None:
+                amounts[vault] = amount
+        if pool_price_sol(pool, amounts) is not None:
+            return None
+        return "pool-drained"
+    except Exception as exc:
+        log.warning("[helius-stream] dead-coin check failed for %s: "
+                    "%s", mint, exc)
+        return None
 
 
 class HeliusStream:
