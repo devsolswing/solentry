@@ -446,6 +446,100 @@ def fetch_trade_flow(coin_id: str, http_get=None) -> dict | None:
         return None
 
 
+def sol_market_points(feed=None, days=1) -> dict:
+    """Market chart points for SOL: {"points", "error"}.
+
+    SOL is the unit of account, not a pump.fun mint, so the mint
+    chart path (fetch_market_chart) refuses it — this is the same
+    shape built ONLY from the live feed's recorded SOL ticks
+    (Jupiter-fed, every ~60s), the same ticks the SOL candles are
+    built from, so the line and the candles can never disagree.
+    `days` bounds the window (points older than it are dropped);
+    the feed only holds a few hours of history, so longer ranges
+    show what the feed has. No recorded ticks returns no points
+    and an error string, and the page says "No data yet" instead
+    of inventing a chart."""
+    if feed is None:
+        return {"points": [], "error": "live feed unavailable"}
+    try:
+        ticks = feed.history("SOL") or []
+    except Exception:
+        return {"points": [], "error": "live feed unavailable"}
+    points = []
+    try:
+        window = float(days) * 86400.0 if days != "max" else None
+    except (TypeError, ValueError):
+        window = None
+    newest = max((ts for ts, _ in ticks), default=None)
+    for ts, price in ticks:
+        try:
+            ts = float(ts)
+            price = float(price)
+        except (TypeError, ValueError):
+            continue
+        if window is not None and newest is not None \
+                and ts < newest - window:
+            continue
+        points.append({"ts": int(ts * 1000), "price": price})
+    if not points:
+        return {"points": [],
+                "error": "chart still building — no live ticks yet"}
+    return {"points": points, "error": None}
+
+
+def fetch_sol_market_stats(http_get=None) -> dict:
+    """Live SOL market stats from DexScreener's WSOL token page:
+    {"flow", "volume_24h", "market_cap", "pair_label"}.
+
+    The deepest SOL pair (the best Raydium pair — SOL has no
+    pump.fun pair) supplies the 24h buy/sell txn counts, its 24h
+    volume, and the market cap of its SOL side. Every field is
+    None when DexScreener does not answer or the pair has no
+    usable figure — the page shows "no data", never a made-up
+    number. Market cap is only taken when the pair's base token
+    IS wrapped SOL; a pair with another base token's market cap
+    would be the wrong coin's number. `pair_label` names the pair
+    the volume comes from (e.g. "SOL/USDC · raydium") so the
+    volume is never presented as all-exchange SOL volume."""
+    from .pumpfun import WSOL_MINT
+
+    out = {"flow": None, "volume_24h": None, "market_cap": None,
+           "pair_label": None}
+    http_get = http_get or _default_get
+    try:
+        data = http_get(TOKENS_URL.format(WSOL_MINT))
+        pairs = [p for p in (data.get("pairs") or [])
+                 if p.get("chainId") == "solana"]
+        best = _best_pair_incl_graduated(pairs)
+        if best is None:
+            return out
+        out["flow"] = _flow_from_pair(best)
+        volume = (best.get("volume") or {}).get("h24")
+        try:
+            volume = float(volume) if volume is not None else None
+        except (TypeError, ValueError):
+            volume = None
+        out["volume_24h"] = volume if volume is not None \
+            and volume > 0 else None
+        base = best.get("baseToken") or {}
+        if base.get("address") == WSOL_MINT:
+            try:
+                mcap = float(best.get("marketCap")) \
+                    if best.get("marketCap") is not None else None
+            except (TypeError, ValueError):
+                mcap = None
+            out["market_cap"] = mcap if mcap is not None \
+                and mcap > 0 else None
+        quote = (best.get("quoteToken") or {}).get("symbol") or ""
+        base_sym = base.get("symbol") or "SOL"
+        dex = best.get("dexId") or ""
+        out["pair_label"] = (f"{base_sym}/{quote} · {dex}"
+                             if quote and dex else None)
+    except Exception:
+        return out
+    return out
+
+
 # GeckoTerminal (free, no key) — the home page's per-coin market
 # charts. Verified live 2026-11-24 for the real $GATE mint: the
 # token-pools endpoint returns its GATE / SOL pool and the OHLCV

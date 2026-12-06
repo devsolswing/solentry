@@ -162,12 +162,18 @@ class TestPromoRedeem(PromoBase):
             "UPDATE users SET active_mode = 'devnet' WHERE id = ?",
             (self.user_id,))
         self.db.commit()
-        html = self.client.get("/wallet").get_data(as_text=True)
+        # Home no longer carries the chip (2026-12-05, owner):
+        # the Solana holdings card sits there now. The topbar
+        # chip on the coins page shows the grant.
+        home = self.client.get("/wallet").get_data(as_text=True)
+        self.assertIn('class="sol-card"', home)
+        self.assertNotIn('data-gate-fuel-count>1000<', home)
+        html = self.client.get("/dashboard").get_data(as_text=True)
         self.assertIn("data-gate-fuel-count", html)
-        # The home fuel row reads "N trades left" (the "Trades
-        # Left:" wording is the topbar chip on other pages — home
-        # has no topbar, owner 2026-11-24 ~17:21 MST).
-        self.assertIn("trades left", html)
+        # The topbar chip reads "Trades Left: <count>" (the home
+        # fuel row's "N trades left" wording is gone with the row
+        # — home has no topbar, owner 2026-11-24 ~17:21 MST).
+        self.assertIn("Trades Left:", html)
         self.assertIn('data-gate-fuel-count>1000<', html)
 
 

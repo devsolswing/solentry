@@ -56,8 +56,9 @@ from . import seo as seo_mod
 from . import signing_bot as signing_bot_mod
 from . import token_send as token_send_mod
 from .charts import (CHART_RANGES, fetch_market_chart,
-                     fetch_trade_flow, high_low_24h,
-                     mint_candles_from_feed, search_coins)
+                     fetch_sol_market_stats, fetch_trade_flow,
+                     high_low_24h, mint_candles_from_feed,
+                     search_coins, sol_market_points)
 from .coin_meta import ensure_coin_meta, stored_display
 from .config import Config
 from .executor import (execute_real_trade, fix_for_skip_reason,
@@ -3256,9 +3257,30 @@ def register_routes(app: Flask) -> None:
             r["value_sol"] = (eff / sol_price
                               if eff is not None and sol_price
                               else None)
+        # Solana holdings card (2026-12-05, owner): the SOL the user
+        # holds in the ACTIVE mode — real mode is the on-chain
+        # wallet SOL balance, paper mode is the paper SOL holding
+        # (0 when none is held). The card replaces the old
+        # mode-label line on the coins page; the mode itself still
+        # shows as a small line under the card — a page must never
+        # hide which mode it is on. The USD value is the holding
+        # at the live SOL price, or None when there is no live
+        # price ("no data", never a stale conversion).
+        if mode == "devnet":
+            sol_held = real_sol
+        else:
+            _sol_row = next((r for r in coin_rows
+                             if r["coin_id"] == "SOL"), None)
+            sol_held = _sol_row["held"] if _sol_row is not None \
+                else 0.0
+        sol_value_usd = (sol_held * sol_price
+                         if sol_held is not None and sol_price
+                         else None)
         return {"wallet": wallet if mode == "devnet" else None,
                 "receive_address": wallet["pubkey"] if wallet else "",
                 "real_sol": real_sol,
+                "sol_held": sol_held,
+                "sol_value_usd": sol_value_usd,
                 "paper_cash": _paper(app, user["id"]),
                 "holdings_value": holdings_value, "prices": prices,
                 "bots": bots, "activity": activity,
@@ -3796,6 +3818,129 @@ def register_routes(app: Flask) -> None:
                             candles, unit="$"),
                         "line_svg": candles_mod.line_svg(
                             candles, unit="$"),
+                        "count": len(candles), "interval": interval,
+                        "updated": _now()})
+
+    # ------------------------------------------------------------------
+    # Solana page: tap the Solana holdings card on the coins page and
+    # get SOL's live price, 24h stats and a huge market chart.
+    # SOL is the unit of account, not a pump.fun mint, so the coin
+    # detail path (which 404s a non-mint) cannot serve it: the price
+    # is the feed's live SOL tick, the chart is the feed's recorded
+    # SOL ticks, and volume / market cap / buyers-sellers come from
+    # DexScreener's WSOL pair (see fetch_sol_market_stats). A stat
+    # no source can supply reads "no data", never a made-up number.
+    # Buy / Sell / Send / Receive for SOL live on the coins page —
+    # this page is the market view, not a second trade ticket.
+    # ------------------------------------------------------------------
+    @app.route("/solana")
+    @login_required
+    def solana():
+        user = _current_user(app)
+        db = _db(app)
+        mode = _active_mode(db, user["id"])
+        feed = app.config.get("LIVE_FEED")
+        sol_price = _sol_price_usd()
+        range_key = (request.args.get("range") or "24h").strip()
+        if range_key not in CHART_RANGES:
+            range_key = "24h"
+        _label, days = CHART_RANGES[range_key]
+        # The chart for the chosen range, from the feed's recorded
+        # SOL ticks — the same ticks the candles are built from, so
+        # the two views can never disagree.
+        chart_points = sol_market_points(feed, days)
+        # 24h high/low and 24h % always come from the 24-hour
+        # series itself, whatever range the chart shows — the same
+        # rule as the coin detail page.
+        if range_key in ("24h", "1d"):
+            points_24h = chart_points["points"]
+        else:
+            points_24h = sol_market_points(feed, 1)["points"]
+        high_24h, low_24h = high_low_24h(points_24h)
+        change_24h = change_pct_from_points(
+            [p["price"] for p in points_24h
+             if p.get("price") is not None])
+        chart_interval = candles_mod.interval_for_mint(range_key)
+        candles = mint_candles_from_feed(
+            "SOL", chart_interval, feed)
+        chart_error = chart_points.get("error") \
+            if not candles else None
+        stats = fetch_sol_market_stats()
+        prices = _feed_price_list(app)
+        # The holding, mode-scoped: real mode is the on-chain
+        # wallet SOL balance (no cost basis, so no P&L — never
+        # guessed); paper mode is the paper SOL holding with its
+        # recorded average cost and P&L when one is held.
+        wallet = _wallet(app, user["id"])
+        if mode == "devnet":
+            sol_held = (_real_balance(app, wallet["pubkey"])
+                        if wallet else None)
+            sol_avg_price = None
+            sol_pnl = None
+        else:
+            rows, _balances_stale = _coin_rows(
+                db, user["id"], mode, prices, feed=feed, app=app)
+            row = next((r for r in rows
+                        if r["coin_id"] == "SOL"), None)
+            sol_held = row["held"] if row is not None else 0.0
+            sol_avg_price = row["avg_price"] if row is not None \
+                else None
+            sol_pnl = row["pnl"] if row is not None else None
+            if sol_pnl is None and row is not None \
+                    and sol_avg_price is not None and sol_price:
+                # _coin_rows never prices a SOL row (SOL is the
+                # unit of account, not a mint): the paper P&L is
+                # the same (live price − average cost) × amount
+                # the mint rows use, computed here from the live
+                # price. No live price, no P&L — never guessed.
+                sol_pnl = (sol_price - sol_avg_price) * sol_held
+        sol_value_usd = (sol_held * sol_price
+                         if sol_held is not None and sol_price
+                         else None)
+        return render_template(
+            "solana.html", sol_price=sol_price,
+            range_key=range_key, ranges=CHART_RANGES,
+            candles_svg=candles_mod.candles_svg(
+                candles, height=360, unit="$"),
+            line_svg=candles_mod.line_svg(
+                candles, height=360, unit="$"),
+            chart_error=chart_error,
+            chart_interval=chart_interval,
+            chart_interval_label=(
+                candles_mod.interval_label(chart_interval)
+                if chart_interval else ""),
+            chart_candles_count=len(candles),
+            high_24h=high_24h, low_24h=low_24h,
+            change_24h=change_24h, flow=stats["flow"],
+            volume_24h=stats["volume_24h"],
+            market_cap=stats["market_cap"],
+            pair_label=stats["pair_label"],
+            mode=mode, mode_label=_mode_label(mode, _cfg(app)),
+            prices_source=prices["source"],
+            prices_as_of=prices["as_of"],
+            sol_held=sol_held, sol_avg_price=sol_avg_price,
+            sol_pnl=sol_pnl, sol_value_usd=sol_value_usd)
+
+    @app.route("/api/solana/candles")
+    @login_required
+    def solana_candles():
+        """Fresh candle SVGs for the Solana page's huge chart.
+        Same data as the page load — the feed's recorded SOL ticks —
+        re-bucketed at most once per candle interval by the live
+        tick poller. A page with no candles yet reports count 0
+        and the page says the candles are still building, never a
+        made-up chart."""
+        range_key = (request.args.get("range") or "24h").strip()
+        if range_key not in CHART_RANGES:
+            range_key = "24h"
+        interval = candles_mod.interval_for_mint(range_key)
+        candles = mint_candles_from_feed(
+            "SOL", interval, app.config.get("LIVE_FEED"))
+        return jsonify({"ok": True, "coin_id": "SOL",
+                        "candles_svg": candles_mod.candles_svg(
+                            candles, height=360, unit="$"),
+                        "line_svg": candles_mod.line_svg(
+                            candles, height=360, unit="$"),
                         "count": len(candles), "interval": interval,
                         "updated": _now()})
 

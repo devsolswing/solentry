@@ -11,7 +11,12 @@
    data-coin-id lets the 5s holdings refresh match this row to
    the server's rows (update in place, or remove it when the coin
    is gone). #}
-<a class="coin-row holdings-row" href="{{ url_for('coin_detail', coin_id=row.coin_id) }}" data-coin-id="{{ row.coin_id }}">
+{# A SOL row goes to the Solana page (2026-12-05, owner): the coin
+   detail page 404s a non-mint, and SOL is the unit of account,
+   not a mint — so the holdings row for Solana opens /solana,
+   the same page the Solana holdings card opens. Every other row
+   still goes to its coin's detail page. #}
+<a class="coin-row holdings-row" href="{% if row.coin_id == 'SOL' %}{{ url_for('solana') }}{% else %}{{ url_for('coin_detail', coin_id=row.coin_id) }}{% endif %}" data-coin-id="{{ row.coin_id }}">
   {% if row.image_url %}
   <img class="coin-img" src="{{ row.image_url }}" alt="{{ row.name }} logo" loading="lazy">
   {% else %}

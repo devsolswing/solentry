@@ -791,8 +791,12 @@ class TestWalletFuelRow(unittest.TestCase):
                         html.index("/coins/" + other))
         self.assertIn("gate-top-row", html)
         self.assertIn("Buy $GATE", html)
-        self.assertIn("trades left", html)
-        self.assertIn("data-gate-fuel-count", html)
+        # The home fuel row is the Solana holdings card now
+        # (2026-12-05, owner): the trades-left count lives in the
+        # topbar chip on other pages, not on home any more.
+        self.assertIn('class="sol-card"', html)
+        self.assertNotIn("gate-top-count", html)
+        self.assertNotIn("trades left", html)
         # The fuel row sits under the action buttons, above the
         # balance card (owner, 2026-11-24 ~17:22 MST): top of the
         # page, never buried.
@@ -822,9 +826,16 @@ class TestWalletFuelRow(unittest.TestCase):
 
     def test_chip_shows_free_in_paper_mode(self):
         _set_mode(self.app, self.user_id, "paper")
+        # Home no longer carries the chip (2026-12-05, owner):
+        # the Solana holdings card sits there now. The topbar
+        # chip on the coins page still says "free ~ ∞" in paper.
         html = self.client.get("/wallet").get_data(as_text=True)
-        self.assertIn("free ~ ∞", html)
+        self.assertIn('class="sol-card"', html)
+        self.assertNotIn("free ~ ∞", html)
         self.assertNotIn("Trades Left:", html)
+        coins = self.client.get("/dashboard").get_data(as_text=True)
+        self.assertIn("free ~ ∞", coins)
+        self.assertNotIn("Trades Left:", coins)
 
 
 class TestGateFuelMigration(unittest.TestCase):

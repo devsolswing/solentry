@@ -843,9 +843,12 @@ class TestHud(SplitBase):
             self.assertNotIn('action="/mode"', html, path)
             if path == "/wallet":
                 # Home has no topbar (owner, 2026-11-24 ~17:21
-                # MST): the fuel indicator lives in the gate-top-row
-                # at the top of the page, not in a topbar chip.
-                self.assertIn("gate-top-count", html, path)
+                # MST): the fuel indicator used to live in the
+                # gate-top-row; since 2026-12-05 that row is the
+                # Solana holdings card, and the count lives in the
+                # topbar chip on other pages.
+                self.assertIn('class="sol-card"', html, path)
+                self.assertNotIn("gate-top-count", html, path)
             else:
                 self.assertIn("fuel-chip", html, path)
 

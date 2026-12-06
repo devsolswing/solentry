@@ -141,21 +141,29 @@ class TestHomeRedesignLayout(HomeMockupBase):
         self.assertIn(long_name, html)
         self.assertIn("name-long", html)
 
-    def test_fuel_row_has_mode_pill_fuel_and_jerry_can(self):
+    def test_fuel_row_is_sol_card_with_mode_line_and_jerry_can(self):
+        # The home fuel row is the Solana holdings card now
+        # (2026-12-05, owner): the mode pill and the trades-left
+        # count are gone from home — the mode shows as a small
+        # line under the card, the count lives in the topbar chip
+        # on other pages. The jerry-can button stays.
         html = self._home_with_rows([], mode="paper")
-        self.assertIn("home-mode-pill", html)
+        self.assertIn('class="sol-card"', html)
         self.assertIn("Demo trading (paper)", html)
-        self.assertIn("free ~ ∞", html)
+        self.assertNotIn("home-mode-pill", html)
+        self.assertNotIn("free ~ ∞", html)
         self.assertIn('data-gate-buy-open', html)
         self.assertIn('aria-label="Buy $GATE"', html)
 
-    def test_real_mode_pill_names_the_network(self):
-        # The test app's network is devnet, so the pill reads
+    def test_real_mode_line_names_the_network(self):
+        # The test app's network is devnet, so the mode line reads
         # "Real trading — devnet" here; live (config network
-        # mainnet) it reads "Real trading — mainnet".
+        # mainnet) it reads "Real trading — mainnet". The
+        # trades-left count is not on home any more (2026-12-05):
+        # it lives in the topbar chip on other pages.
         html = self._home_with_rows([], mode="devnet")
         self.assertIn("Real trading — devnet", html)
-        self.assertIn("trades left", html)
+        self.assertNotIn("trades left", html)
 
     def test_four_action_buttons_keep_their_actions(self):
         html = self._home_with_rows([])

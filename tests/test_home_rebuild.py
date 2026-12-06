@@ -139,7 +139,10 @@ class TestHomeRebuildNavigation(HomeMockupBase):
 
     def test_fabricated_rows_each_link_to_their_coin_page(self):
         # Two fabricated rows (a mint + SOL): EVERY row is a
-        # button to its own coin's info page.
+        # button to its own coin's info page — the SOL row's info
+        # page is the Solana page (2026-12-05, owner): SOL is the
+        # unit of account, not a mint, and the coin detail page
+        # 404s a non-mint.
         rows = [
             {"coin_id": "PEPE", "name": "Pepe", "ticker": "PEPE",
              "price": 0.00000731, "change_1h": -1.23,
@@ -161,7 +164,8 @@ class TestHomeRebuildNavigation(HomeMockupBase):
             self._choose_mode("paper")
             html = self._html("/wallet")
         self.assertIn("/coins/PEPE/detail", html)
-        self.assertIn("/coins/SOL/detail", html)
+        self.assertIn('href="/solana" data-coin-id="SOL"', html)
+        self.assertNotIn("/coins/SOL/detail", html)
         # The Pepe row shows its real (fabricated) data, never
         # the photo's mockup price — as its SOL value now, not a
         # unit price (home redesign, owner 2026-11-24).
@@ -247,7 +251,11 @@ class TestHomeRebuildRealData(unittest.TestCase):
         self.assertIn("≈ $106.30 CAD", html)
         self.assertIn("+3.25%", html)
         self.assertIn("HOLDINGS", html)
-        self.assertIn("/coins/SOL/detail", html)
+        # The SOL row's info page is the Solana page (2026-12-05,
+        # owner) — not the coin detail page, which 404s a
+        # non-mint.
+        self.assertIn("/solana", html)
+        self.assertNotIn("/coins/SOL/detail", html)
         for fake in MOCKUP_NUMBERS:
             self.assertNotIn(fake, html)
         for fake_coin in MOCKUP_COINS:

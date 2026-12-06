@@ -577,24 +577,33 @@ class TestCountdownAndSupportId(FuelBase):
         self.assertEqual(resp.status_code, 404)
 
     def test_home_wallet_bots_show_button_and_countdown(self):
-        """Buy $GATE button + live countdown on all three pages
-        (real mode, funded — paper mode shows "free ~ ∞"). Page 13
-        carries no in-page fuel row any more (wallet concept,
-        2026-11-29): its fuel state is the topbar chip ("Trades
-        Left" + live count) and the Buy $GATE popup, both still
-        present on the page."""
+        """Buy $GATE button + live countdown on the topbar pages
+        (real mode, funded — paper mode shows "free ~ ∞"). Home
+        carries the Solana holdings card now (2026-12-05, owner):
+        the Buy $GATE button and popup stay there, but the live
+        count lives in the topbar chip on other pages, not on
+        home. Page 13 carries no in-page fuel row any more
+        (wallet concept, 2026-11-29): its fuel state is the
+        topbar chip ("Trades Left" + live count) and the Buy
+        $GATE popup, both still present on the page."""
         self._patch_logo()
         grant_fuel(self.db, self.user_id, 100)
         resp = self.client.post("/choose-mode", data={
             "csrf_token": csrf(self.client, "/wallet"),
             "mode": "devnet"})
         self.assertEqual(resp.status_code, 302)
-        for path in ("/wallet", "/bots"):
+        for path in ("/bots",):
             html = self.client.get(path).get_data(as_text=True)
             self.assertIn("Buy $GATE", html, path)
             self.assertIn("data-gate-fuel-count", html, path)
             self.assertIn("trades left", html, path)
             self.assertIn("gate-buy-popup", html, path)
+        html = self.client.get("/wallet").get_data(as_text=True)
+        self.assertIn("Buy $GATE", html)
+        self.assertIn('class="sol-card"', html)
+        self.assertIn("gate-buy-popup", html)
+        self.assertNotIn("gate-top-count", html)
+        self.assertNotIn("trades left", html)
         html = self.client.get("/wallet/details").get_data(as_text=True)
         self.assertIn("Trades Left", html)
         self.assertIn("data-gate-fuel-count", html)
@@ -602,12 +611,18 @@ class TestCountdownAndSupportId(FuelBase):
 
     def test_paper_pages_show_free_not_a_count(self):
         """Paper mode: the chip and the fuel rows say "free ~ ∞"
-        — paper trades are free, no count."""
+        — paper trades are free, no count. Home is the exception
+        (2026-12-05, owner): it shows the Solana holdings card,
+        not the chip."""
         self._patch_logo()
-        for path in ("/wallet", "/bots"):
+        for path in ("/bots",):
             html = self.client.get(path).get_data(as_text=True)
             self.assertIn("free ~ ∞", html, path)
             self.assertIn("Buy $GATE", html, path)
+        html = self.client.get("/wallet").get_data(as_text=True)
+        self.assertIn('class="sol-card"', html)
+        self.assertIn("Buy $GATE", html)
+        self.assertNotIn("free ~ ∞", html)
 
     def test_buy_popup_links_pumpfun(self):
         """The Buy popup links straight to the coin on pump.fun

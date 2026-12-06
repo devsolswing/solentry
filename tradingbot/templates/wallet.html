@@ -64,22 +64,24 @@
     <button class="btn ghost send-receive-btn" type="button" data-overlay-open="home-receive-overlay"><span class="home-action-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></span><span class="home-action-label">Receive</span></button>
   </div>
 
-  {# $GATE fuel (2026-11-23): the fuel row under the action
-     buttons. Real mode: the live trades-left count from the
-     package ledger, with the Buy $GATE button beside it. Paper
-     mode: "free ~ ∞" — paper trades are free. The mode pill
-     ("Real trading — mainnet" / "Demo trading (paper)") stays
-     visible at the top of the page with the fuel, so the user
-     always knows which side they are on. #}
+  {# Solana holdings card (2026-12-05, owner): the SOL held in
+     the ACTIVE mode, tap it for the Solana page. It replaces the
+     "Demo trading (paper)" mode pill and the trades-left count in
+     this row — the mode itself still shows as the small line
+     under the card, so the user always knows which side they are
+     on. The Buy $GATE button stays so fuel can still be topped
+     up from here. The trades-left count still shows in the
+     topbar on every other page; the fuel gate itself is
+     untouched. #}
   <div class="gate-top-row">
-    <span class="home-mode-pill">{{ mode_label }}</span>
-    {% if mode == 'devnet' %}
-    <span class="gate-top-count"><span data-gate-fuel-count>{{ gate_fuel_trades_left if gate_fuel_trades_left is not none else '—' }}</span> trades left</span>
-    {% else %}
-    <span class="gate-top-count">free ~ ∞</span>
-    {% endif %}
+    <a class="sol-card" href="{{ url_for('solana') }}">
+      <span class="sol-logo" aria-hidden="true"><svg viewBox="0 0 24 24"><defs><linearGradient id="solana-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9945FF"/><stop offset="0.55" stop-color="#14F195"/><stop offset="1" stop-color="#00D18F"/></linearGradient></defs><g fill="url(#solana-grad)"><polygon points="6.5,4.5 20,4.5 17.5,8 4,8"/><polygon points="6.5,10.25 20,10.25 17.5,13.75 4,13.75"/><polygon points="6.5,16 20,16 17.5,19.5 4,19.5"/></g></svg></span>
+      <span class="sol-card-name"><strong>Solana</strong> <span class="muted small">(SOL)</span></span>
+      <span class="sol-card-balance">{% if sol_held is defined and sol_held is not none %}{{ "%.5f"|format(sol_held) }} SOL{% if sol_value_usd is defined and sol_value_usd is not none %} <span class="muted small">≈ ${{ "%.2f"|format(sol_value_usd) }}</span>{% else %} <span class="muted small">· no data</span>{% endif %}{% else %}Balance unavailable{% endif %}</span>
+    </a>
     <button class="gate-fuel-btn" type="button" data-gate-buy-open aria-label="Buy $GATE"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 9h11a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V9z"/><path d="M7 9V6a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v3"/><path d="M18 9l2.5-2.5"/><path d="M9 13h4"/><path d="M9 17h4"/></svg></button>
   </div>
+  <p class="muted small sol-mode">{{ mode_label }}</p>
 
   {# Balance window: gold-bordered card with BALANCE + duration
      pills + the CAD selector on top, TOTAL PORTFOLIO VALUE, the

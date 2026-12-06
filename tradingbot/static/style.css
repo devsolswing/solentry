@@ -66,7 +66,11 @@ h3 { font-size: 15px; margin: 14px 0 6px; }
 .fuel-chip-logo { width: 18px; height: 18px; border-radius: 50%; }
 /* $GATE fuel row (2026-11-23): trades-left count + Buy $GATE,
    under the action buttons on Home and under the wallet hero. */
-.gate-top-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin: 10px 0; padding: 8px 10px; background: #000; border: 2px solid #ffb300; border-radius: 10px; }
+.gate-top-row { display: flex; align-items: stretch; gap: 10px; margin: 10px 0; }
+/* The Solana holdings card fills the row (2026-12-05, owner):
+   the row itself carries no border any more — the card is the
+   visual box, and the Buy $GATE button sits beside it. */
+.gate-top-row .sol-card { flex: 1 1 auto; }
 .gate-top-count { font-size: 15px; font-weight: 700; color: #ffd700; }
 /* $GATE package popup (2026-11-23): fixed overlay, black/gold
    card. The quote line shows the live SOL price while open. */
@@ -187,6 +191,28 @@ body.app-shell .wrap { flex: 1 1 auto; overflow-y: auto; padding-bottom: 84px; }
 .portfolio-total { font-size: 30px; font-weight: 900; color: #ffd700; margin: 6px 0 2px; }
 .portfolio-chart { margin-top: 10px; }
 .portfolio-chart svg { width: 100%; height: auto; display: block; }
+
+/* Solana holdings card (2026-12-05, owner): the SOL held in the
+   active mode, tap it for the Solana page. Gold-outlined like the
+   holdings rows, with the Solana mark in a dark circle. The small
+   mode line under it is the page's paper/real indicator — the card
+   replaced the old mode line, so the mode must still show. */
+.sol-card { display: flex; align-items: center; gap: 10px; padding: 12px 10px; background: #160b08; border: 1px solid #ffb300; border-radius: 10px; color: #e8ecf1; text-decoration: none; text-align: left; }
+.sol-card:active { background: #241503; }
+.sol-logo { width: 36px; height: 36px; border-radius: 50%; background: #000; border: 1px solid rgba(255, 179, 0, .35); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.sol-logo svg { width: 24px; height: 24px; }
+.sol-logo-title { width: 30px; height: 30px; vertical-align: -6px; }
+.sol-logo-title svg { width: 20px; height: 20px; }
+.sol-card-name { flex: 1 1 auto; min-width: 0; }
+.sol-card-balance { flex: 0 0 auto; font-weight: 800; text-align: right; }
+.sol-mode { margin: 6px 0 0; }
+
+/* Solana page stats + huge chart (2026-12-05, owner): the chart is
+   the dominant element — 360 tall server-side, full-width like the
+   coin detail chart. */
+.sol-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0; }
+.sol-stats p { margin: 0; background: #160b08; border: 1px solid rgba(255, 179, 0, .35); border-radius: 10px; padding: 10px; }
+.solana-chart svg { width: 100%; height: auto; display: block; }
 
 /* Coins list: one tappable row per coin. */
 .coin-list { display: flex; flex-direction: column; gap: 2px; margin: 8px 0; }

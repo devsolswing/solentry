@@ -300,12 +300,13 @@ class TestHomePage(UiBase):
         # No mode switch anywhere now (mode is locked at sign-in):
         # the topbar shows the fuel chip instead of a switch form.
         self.assertNotIn('action="/mode"', html)
-        # The fuel indicator on home is the gate-top-row at the top
-        # of the page (the topbar chip lives on other pages — home
-        # has no topbar, owner 2026-11-24 ~17:21 MST). Paper mode
-        # shows "free ~ ∞" there.
-        self.assertIn("gate-top-count", html)
-        self.assertIn("free ~ ∞", html)
+        # The fuel indicator on home is the Solana holdings card
+        # now (2026-12-05, owner): the trades-left count lives in
+        # the topbar chip on other pages, and paper mode shows
+        # "free ~ ∞" there — not on home.
+        self.assertIn('class="sol-card"', html)
+        self.assertNotIn("gate-top-count", html)
+        self.assertNotIn("free ~ ∞", html)
 
     def test_bottom_nav_uses_svg_icons(self):
         # The bottom nav uses clean inline SVG icons (house, robot,
