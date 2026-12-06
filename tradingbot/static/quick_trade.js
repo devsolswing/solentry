@@ -58,6 +58,21 @@
   }
   function qtSelect(r) {
     qtCoin = r;
+    /* The selected coin's logo when the search result carries
+       one; hidden otherwise. A dead URL removes the img instead
+       of showing a broken image (no inline handlers — CSP). */
+    var qtImg = document.getElementById('quick-trade-img');
+    if (qtImg) {
+      if (r.image_url) {
+        qtImg.src = r.image_url;
+        qtImg.alt = r.name + ' logo';
+        qtImg.hidden = false;
+        qtImg.onerror = function () { qtImg.hidden = true; };
+      } else {
+        qtImg.hidden = true;
+        qtImg.removeAttribute('src');
+      }
+    }
     document.getElementById('quick-trade-name').textContent = r.name;
     document.getElementById('quick-trade-symbol').textContent = '(' + r.symbol + ')';
     document.getElementById('quick-trade-price').textContent = r.price_usd != null ? '$' + r.price_usd : 'no data';
@@ -141,6 +156,18 @@
             var b = document.createElement('button');
             b.type = 'button';
             b.className = 'search-result';
+            /* The coin's logo when the search result carries one;
+               a dead URL removes the img instead of showing a
+               broken image (no inline handlers — CSP). */
+            if (r.image_url) {
+              var im = document.createElement('img');
+              im.className = 'coin-img';
+              im.src = r.image_url;
+              im.alt = '';
+              im.loading = 'lazy';
+              im.onerror = function () { im.remove(); };
+              b.appendChild(im);
+            }
             var main = document.createElement('span');
             main.textContent = r.name + ' (' + r.symbol + ')';
             b.appendChild(main);

@@ -12,7 +12,11 @@
    path alone can never move it). data-trenches-mint lets the
    5s list refresh match this row to the server's rows. #}
 <a class="coin-row trenches-row" href="{{ url_for('coin_popup', coin_id=t.mint) }}" data-trenches-mint="{{ t.mint }}">
+  {% if t.image_url %}
+  <img class="coin-img" src="{{ t.image_url }}" alt="{{ t.name }} logo" loading="lazy">
+  {% else %}
   <span class="coin-ico" aria-hidden="true">{{ t.symbol[:1] }}</span>
+  {% endif %}
   <span class="trenches-main">
     <span class="trenches-top">
       <span class="coin-name"><strong>{{ t.name }}</strong><span class="muted small"> {{ t.symbol }}</span></span>

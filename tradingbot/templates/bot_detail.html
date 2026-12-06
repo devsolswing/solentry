@@ -50,7 +50,7 @@
     <tr><th>Trade ID</th><th>When</th><th>Coin</th><th>Side</th><th>Amount</th><th>Price</th><th>P&amp;L</th><th>W/L</th></tr>
     {% for t in trades %}
     <tr>
-      <td>{{ t.trade_id }}</td><td>{{ t.created_at }}</td><td>{{ t.coin }}</td><td>{{ t.side }}</td><td>{{ "%.4f"|format(t.amount) }}</td><td>{{ t.price|sig_price }}</td><td>{% if t.pnl_usd is not none %}${{ "%.2f"|format(t.pnl_usd) }}{% else %}—{% endif %}</td><td>{% if t.win == 1 %}Win{% elif t.win == 0 %}Loss{% else %}—{% endif %}</td>
+      <td>{{ t.trade_id }}</td><td>{{ t.created_at }}</td><td>{% if t.image_url %}<img class="coin-img coin-table-img" src="{{ t.image_url }}" alt="" loading="lazy">{% endif %}{{ t.coin }}</td><td>{{ t.side }}</td><td>{{ "%.4f"|format(t.amount) }}</td><td>{{ t.price|sig_price }}</td><td>{% if t.pnl_usd is not none %}${{ "%.2f"|format(t.pnl_usd) }}{% else %}—{% endif %}</td><td>{% if t.win == 1 %}Win{% elif t.win == 0 %}Loss{% else %}—{% endif %}</td>
     </tr>
     {% endfor %}
   </table>
@@ -108,7 +108,7 @@
     <tr><th>When</th><th>Kind</th><th>Side</th><th>Coin</th><th>Detail</th><th>Status</th><th></th></tr>
     {% for p in proposals %}
     <tr>
-      <td>{{ p.created_at }}</td><td>{{ p.kind }}</td><td>{{ p.side }}</td><td>{{ p.coin_id }}</td><td>{{ p.detail }}</td><td>{{ p.status }}</td>
+      <td>{{ p.created_at }}</td><td>{{ p.kind }}</td><td>{{ p.side }}</td><td>{% if p.image_url %}<img class="coin-img coin-table-img" src="{{ p.image_url }}" alt="" loading="lazy">{% endif %}{{ p.coin_id }}</td><td>{{ p.detail }}</td><td>{{ p.status }}</td>
       <td>{% if p.status == 'pending' %}
         <form method="post" action="{{ url_for('proposal_approve', proposal_id=p.id) }}" class="inline">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

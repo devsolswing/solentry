@@ -55,23 +55,41 @@ def _default_head(url: str):
         return None, None
 
 
+# HEAD verdicts for image URLs, cached an hour (see
+# _verified_image_url). Cleared with the image cache.
+_VERIFIED_URL_TTL_SECONDS = 3600
+_verified_url_cache: dict = {}
+
+
 def _verified_image_url(url, http_head=None):
     """Return `url` only if it serves an image (HEAD 200 + image/*
-    content type); otherwise None. Never raises."""
+    content type); otherwise None. Never raises.
+
+    The verdict is cached per URL for an hour — but only on the
+    production path (http_head is None): a list render must not
+    re-HEAD the same logo on every 5s poll, and a logo that 404s
+    once is not re-checked until the hour is up. An injected
+    http_head (tests) always calls through, so a fake can never
+    be poisoned by an earlier verdict."""
     if not url or not isinstance(url, str):
         return None
     if not url.startswith("https://"):
         return None
+    now = time.time()
+    if http_head is None:
+        cached = _verified_url_cache.get(url)
+        if cached and now - cached[0] < _VERIFIED_URL_TTL_SECONDS:
+            return cached[1]
     head = http_head or _default_head
     try:
         status, ctype = head(url)
     except Exception:
-        return None
-    if status != 200:
-        return None
-    if not (ctype or "").lower().startswith("image/"):
-        return None
-    return url
+        status, ctype = None, None
+    ok = status == 200 and (ctype or "").lower().startswith("image/")
+    result = url if ok else None
+    if http_head is None:
+        _verified_url_cache[url] = (now, result)
+    return result
 
 
 def resolve_token_image(coin_id: str, is_mint: bool = False,
@@ -123,6 +141,7 @@ def resolve_token_image(coin_id: str, is_mint: bool = False,
 def clear_image_cache() -> None:
     """Drop the token-image cache (tests)."""
     _image_cache.clear()
+    _verified_url_cache.clear()
 
 
 def sparkline_svg(points, width: int = 64, height: int = 16) -> str:

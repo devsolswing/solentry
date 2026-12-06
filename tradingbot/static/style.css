@@ -720,6 +720,18 @@ body.app-shell.fit-screen .wrap { padding: 4px 12px 84px; }
    ticker-initial icon; wide thin sparkline; SOL value over the amount. */
 .holdings-panel .coin-list { gap: 6px; }
 .coin-img { flex: 0 0 40px; width: 40px; height: 40px; border-radius: 50%; object-fit: cover; border: 2px solid #ffb300; background: #1a0805; display: block; }
+/* Coin images everywhere (2026-12-05, owner): every coin surface
+   shows the coin's real logo when one resolves, else the
+   ticker-initial circle. Each size matches the icon it replaces;
+   inline contexts (titles, table cells, search results) keep the
+   img inline so it sits beside the text, never on its own line. */
+.trenches-row .coin-img { flex: 0 0 34px; width: 34px; height: 34px; }
+.coins-row .coin-img, .coins-row .coin-ico { flex: 0 0 32px; width: 32px; height: 32px; font-size: 14px; }
+.coin-title-img { display: inline-block; vertical-align: middle; margin-right: 6px; }
+.coin-overlay-img { display: inline-block; width: 32px; height: 32px; vertical-align: middle; margin-right: 6px; }
+.search-result .coin-img { display: inline-block; width: 24px; height: 24px; flex: none; vertical-align: middle; margin-right: 6px; }
+.coin-table-img { display: inline-block; width: 20px; height: 20px; vertical-align: middle; margin-right: 4px; }
+.signer-tasks .coin-img { display: inline-block; width: 20px; height: 20px; vertical-align: middle; margin-right: 4px; }
 .holdings-spark { flex: 0 0 64px; display: flex; align-items: center; }
 .holdings-spark svg { width: 64px; height: 16px; display: block; }
 .holdings-spark:empty { display: none; }

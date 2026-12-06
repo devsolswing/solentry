@@ -65,7 +65,7 @@
 <div class="overlay" role="dialog" aria-label="{{ popup_coin.name }}">
   <div class="coin-popup">
     <p class="popup-head"><a class="popup-close" href="{{ url_for('dashboard') }}" aria-label="Close">✕</a></p>
-    <h2>{{ popup_coin.name }} <span class="muted">({{ popup_coin.ticker }})</span></h2>
+    <h2>{% if popup_coin.image_url %}<img class="coin-img coin-title-img" src="{{ popup_coin.image_url }}" alt="{{ popup_coin.name }} logo" loading="lazy">{% endif %}{{ popup_coin.name }} <span class="muted">({{ popup_coin.ticker }})</span></h2>
     <p class="muted small">{{ mode_label }}</p>
     <p class="big-num">{% if popup_coin.price is not none %}${{ popup_coin.price|usd_price }}{% else %}no data{% endif %}</p>
     <p class="muted small">{% if popup_coin.change_24h is not none %}24h <span class="{{ 'up' if popup_coin.change_24h >= 0 else 'down' }}">{% if popup_coin.change_24h >= 0 %}+{% endif %}{{ "%.1f"|format(popup_coin.change_24h) }}%</span>{% else %}24h change unavailable{% endif %}</p>

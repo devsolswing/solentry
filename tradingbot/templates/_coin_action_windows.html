@@ -17,7 +17,7 @@
 <div class="overlay hidden" id="coin-buy-overlay" role="dialog" aria-label="Buy {{ coin.name }}">
   <div class="coin-popup">
     <p class="popup-head"><button class="popup-close" type="button" data-overlay-close aria-label="Close">✕</button></p>
-    <h2>Buy {{ coin.name }} ({{ coin.ticker }})</h2>
+    <h2>{% if coin.image_url %}<img class="coin-img coin-overlay-img" src="{{ coin.image_url }}" alt="{{ coin.name }} logo" loading="lazy">{% endif %}Buy {{ coin.name }} ({{ coin.ticker }})</h2>
     {% if mode == 'paper' %}
     <form method="post" action="{{ url_for('coin_buy', coin_id=coin.coin_id) }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -51,7 +51,7 @@
 <div class="overlay hidden" id="coin-sell-overlay" role="dialog" aria-label="Sell {{ coin.name }}">
   <div class="coin-popup">
     <p class="popup-head"><button class="popup-close" type="button" data-overlay-close aria-label="Close">✕</button></p>
-    <h2>Sell {{ coin.name }} ({{ coin.ticker }})</h2>
+    <h2>{% if coin.image_url %}<img class="coin-img coin-overlay-img" src="{{ coin.image_url }}" alt="{{ coin.name }} logo" loading="lazy">{% endif %}Sell {{ coin.name }} ({{ coin.ticker }})</h2>
     {% if sell_prefill_sol is defined and sell_prefill_sol is not none %}
     <p class="muted small">You hold {{ "%.4f"|format(coin.held) }} {{ coin.ticker }} — worth ≈ {{ "%.4f"|format(held_sol_value) }} SOL at ${{ coin.price|usd_price }}.</p>
     {% endif %}
@@ -118,7 +118,7 @@
 <div class="overlay hidden" id="coin-receive-overlay" role="dialog" aria-label="Receive {{ coin.name }}">
   <div class="coin-popup">
     <p class="popup-head"><button class="popup-close" type="button" data-overlay-close aria-label="Close">✕</button></p>
-    <h2>Receive {{ coin.name }}</h2>
+    <h2>{% if coin.image_url %}<img class="coin-img coin-overlay-img" src="{{ coin.image_url }}" alt="{{ coin.name }} logo" loading="lazy">{% endif %}Receive {{ coin.name }}</h2>
     {% if coin_network.is_solana %}
     <p class="muted small">Network: <strong>{{ network_label }}</strong></p>
     <p class="muted small">Send {{ coin.ticker }} to this address — it lands in your app wallet ({{ mode_label }}). Only send on the Solana network — anything sent on another network will not arrive.</p>
@@ -134,7 +134,7 @@
 <div class="overlay hidden" id="coin-send-overlay" role="dialog" aria-label="Send {{ coin.name }}">
   <div class="coin-popup">
     <p class="popup-head"><button class="popup-close" type="button" data-overlay-close aria-label="Close">✕</button></p>
-    <h2>Send {{ coin.name }} ({{ coin.ticker }})</h2>
+    <h2>{% if coin.image_url %}<img class="coin-img coin-overlay-img" src="{{ coin.image_url }}" alt="{{ coin.name }} logo" loading="lazy">{% endif %}Send {{ coin.name }} ({{ coin.ticker }})</h2>
     {% if coin_network.is_solana %}
     {% if coin.is_mint %}
     <p class="muted small">Network: <strong>{{ network_label }}</strong> — this sends {{ coin.ticker }} to the address you enter. Any Solana address works.</p>

@@ -232,7 +232,7 @@
     {% if signing_tasks %}
     <ul class="signer-tasks">
       {% for t in signing_tasks %}
-      <li><a href="{{ url_for('bot_detail', bot_id=t.bot_id) }}">{{ t.bot_name or "Bot" }} — {{ t.side }} {{ t.coin_id }}</a><span class="muted small">Tasked: {{ t.created_at[:16].replace('T', ' ') }}</span></li>
+      <li>{% if t.image_url %}<img class="coin-img" src="{{ t.image_url }}" alt="" loading="lazy">{% endif %}<a href="{{ url_for('bot_detail', bot_id=t.bot_id) }}">{{ t.bot_name or "Bot" }} — {{ t.side }} {{ t.coin_id }}</a><span class="muted small">Tasked: {{ t.created_at[:16].replace('T', ' ') }}</span></li>
       {% endfor %}
     </ul>
     {% else %}

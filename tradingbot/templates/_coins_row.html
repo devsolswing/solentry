@@ -11,7 +11,12 @@
    alone can never move it); data-live-amount / data-live-avg let
    the tick path recompute P&L; data-coin-id lets the poll match
    this row to the server's rows. #}
-<a class="coin-row" href="{{ url_for('coin_detail', coin_id=row.coin_id) }}" data-coin-id="{{ row.coin_id }}">
+<a class="coin-row coins-row" href="{{ url_for('coin_detail', coin_id=row.coin_id) }}" data-coin-id="{{ row.coin_id }}">
+  {% if row.image_url %}
+  <img class="coin-img" src="{{ row.image_url }}" alt="{{ row.name }} logo" loading="lazy">
+  {% else %}
+  <span class="coin-ico" aria-hidden="true">{{ row.ticker[:1] }}</span>
+  {% endif %}
   <span class="coin-name"><strong>{{ row.name }}</strong></span><span class="coin-ticker muted small">{{ row.ticker }}</span>
   <span class="coin-price" data-live-price="{{ row.coin_id }}">{% if row.price is not none %}{{ row.price|sig_price }}{% else %}<span class="muted">no data</span>{% endif %}</span>
   <span data-live-change-1h="{{ row.coin_id }}" class="coin-change">{% if row.change_1h is not none %}<span class="{{ 'up' if row.change_1h >= 0 else 'down' }}">{% if row.change_1h >= 0 %}+{% endif %}{{ "%.1f"|format(row.change_1h) }}% 1h</span>{% else %}<span class="muted">—</span>{% endif %}</span>

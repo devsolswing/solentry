@@ -571,9 +571,16 @@ class TestHomeMockupLayout(HomeMockupBase):
                                return_value=([row], False)):
             self._choose_mode("paper")
             html = self._html("/wallet")
-        self.assertNotIn("coin-img", html)
-        self.assertIn("coin-ico", html)
-        self.assertIn(">S<", html)
+        # Pinned on the holdings list itself, not the whole page:
+        # the page also carries the quick-trade popup's coin-img
+        # slot (hidden, no src until a coin with an image is
+        # picked), so a page-wide "no coin-img" no longer holds.
+        start = html.index("data-home-holdings-list")
+        end = html.index("data-home-empty", start)
+        holdings = html[start:end]
+        self.assertNotIn("coin-img", holdings)
+        self.assertIn("coin-ico", holdings)
+        self.assertIn(">S<", holdings)
 
 
 class TestHomeRealModeBalance(unittest.TestCase):

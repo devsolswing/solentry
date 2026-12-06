@@ -37,7 +37,7 @@ from .solana import is_valid_address, rpc_client_for_config
 from .streaming import SOL_MAX_AGE_SECONDS, chain_price_usd_for_mints
 from .trenches import (DEXSCREENER_BASE, TOKENS_URL, TRENCH_DEX_IDS,
                        _best_pair_incl_graduated, _default_get,
-                       fetch_mint_identities)
+                       fetch_mint_identities, pair_image_url)
 
 # Range key -> (label shown on the button, days of data). 24hr and 1day
 # are the same window (1 day of data), shown under both labels because
@@ -174,6 +174,7 @@ def _search_by_address(mint: str, http_get=None, feed=None,
     price = None
     name = None
     symbol = None
+    image_url = None
     try:
         price = _chain_prices_for_mints(
             [mint], feed=feed, cfg=cfg).get(mint)
@@ -184,6 +185,7 @@ def _search_by_address(mint: str, http_get=None, feed=None,
         ident = identities.get(mint) or {}
         name = ident.get("name") or None
         symbol = ident.get("symbol") or None
+        image_url = ident.get("image_url") or None
     except Exception:
         pass
     if name is None and symbol is None:
@@ -197,11 +199,19 @@ def _search_by_address(mint: str, http_get=None, feed=None,
             if chain:
                 name = chain.get("name")
                 symbol = chain.get("symbol")
+                image_url = image_url or chain.get("image_url")
         except Exception:
             pass
     result = {"coin_id": mint,
               "name": name or symbol or "Unknown coin",
               "symbol": (symbol or "").upper() or None,
+              # The coin's logo: DexScreener's pair image when the
+              # feed names it, else the on-chain metadata image
+              # (HEAD-verified). None when neither has one — the
+              # popup shows the name alone. The popup's JS drops
+              # the img if the URL turns out dead, so a stale logo
+              # never shows a broken image.
+              "image_url": image_url,
               "price_usd": price, "change_24h": None, "is_mint": True}
     _search_cache[mint] = {"at": now, "results": [dict(result)],
                            "error": None, "source": "live"}
@@ -286,6 +296,11 @@ def search_coins(query: str, http_get=None, feed=None,
                     "name": base.get("name") or base.get("symbol")
                     or "Unknown coin",
                     "symbol": sym,
+                    # The coin's logo from this pair (allowlist-
+                    # checked only — no network here). The popup's
+                    # JS drops the img if the URL turns out dead,
+                    # so a stale logo never shows a broken image.
+                    "image_url": pair_image_url(pair),
                     "price_usd": None, "change_24h": None,
                     "is_mint": True})
         ranked = sorted(by_mint.values(), key=lambda item: -item[0])

@@ -71,8 +71,10 @@ from .prices import clear_price_cache
 from .builderbot import list_adjustments
 from .home_holdings import (change_pct_from_points, enrich_row,
                             fetch_chain_token_balances, fmt_price_sig,
-                            reconcile_holdings, sparkline_1h_change_pct,
-                            sparkline_points_1h, sparkline_svg)
+                            reconcile_holdings, resolve_token_image,
+                            sparkline_1h_change_pct,
+                            sparkline_points_1h, sparkline_svg,
+                            _verified_image_url)
 # NOTE: sparkline_svg_1h is NOT imported here any more — after E7
 # the /api/sparklines endpoint computes points once and derives
 # both the SVG and the % from them, so routes.py no longer calls
@@ -1513,9 +1515,12 @@ def _set_server_watched(app, rows) -> None:
 
 
 def _trenches_list(app=None, drop_unpriced: bool = True) -> tuple[list, str | None]:
-    """Top trenches rows: [{mint, symbol, name, price_usd,
-    change_1h_pct, change_5m_pct, price_display, sparkline_svg}],
-    best 5-minute gain first, at most 10. Returns (rows, error).
+    """Top trenches rows: [{mint, symbol, name, image_url,
+    price_usd, change_1h_pct, change_5m_pct, price_display,
+    sparkline_svg}], best 5-minute gain first, at most 10. The
+    image_url is the coin's logo from its DexScreener pair,
+    HEAD-verified at scan time (None when the coin has no logo or
+    the URL is dead — the row then shows the ticker-initial icon).
     The scan's order is its own 5-minute-gain ranking (discovery
     order); the prices, 1h changes and sparklines on the rows are
     the single source (see _reprice_trenches_rows). Without `app`
@@ -1549,6 +1554,10 @@ def _trenches_list(app=None, drop_unpriced: bool = True) -> tuple[list, str | No
             "mint": entry["mint"],
             "symbol": entry["symbol"],
             "name": entry.get("name") or entry["symbol"],
+            # The coin's logo, from the same DexScreener pair the
+            # scan read (allowlist-checked in the scan; HEAD-verified
+            # below, so a dead URL never reaches the page).
+            "image_url": entry.get("image_url"),
             "price_usd": entry["price_usd"],
             "change_1h_pct": entry.get("change_1h_pct"),
             "change_5m_pct": entry.get("change_5m_pct"),
@@ -1565,6 +1574,19 @@ def _trenches_list(app=None, drop_unpriced: bool = True) -> tuple[list, str | No
         r["change_5m_pct"] is None,
         -(r["change_5m_pct"] or 0.0)))
     rows = rows[:10]
+    # Verify each top-10 logo once, here at scan time — not on every
+    # page render or 5s poll (the verdict is cached an hour per
+    # URL). A dead logo is dropped to None, so the row falls back
+    # to the ticker-initial icon instead of a broken image. The
+    # cached rows carry the verified URLs, and _reprice copies them
+    # through untouched.
+    for row in rows:
+        if row.get("image_url"):
+            try:
+                row["image_url"] = _verified_image_url(
+                    row["image_url"])
+            except Exception:
+                row["image_url"] = None
     error = scan.get("error")
     if not rows and not error:
         log.warning("[trenches-feed] scan returned zero candidates "
@@ -1629,12 +1651,28 @@ def _unlisted_coin_row(coin_id_resolved: str, price, prices: dict,
             ticker = info.get("symbol")
         if name is None and ticker is None:
             name, ticker = "Unknown coin", ""
-    return {"coin_id": coin_id_resolved, "name": name,
-            "ticker": (ticker or "").upper(),
-            "price": price, "held": 0.0, "avg_price": None,
-            "change_24h": prices["prices"].get(
-                coin_id_resolved, {}).get("change_24h"),
-            "pnl": None, "is_mint": is_valid_address(coin_id_resolved)}
+    row = {"coin_id": coin_id_resolved, "name": name,
+           "ticker": (ticker or "").upper(),
+           "price": price, "held": 0.0, "avg_price": None,
+           "change_24h": prices["prices"].get(
+               coin_id_resolved, {}).get("change_24h"),
+           "pnl": None, "is_mint": is_valid_address(coin_id_resolved)}
+    # The coin's logo, so the detail page and the coins-page popup
+    # show the image for a coin the user does not hold too: the
+    # stored coin_meta row, else DexScreener's pair image — HEAD-
+    # verified, cached an hour per coin. No logo leaves the row
+    # without an image_url key, and the page falls back to the
+    # ticker-initial icon.
+    try:
+        image = resolve_token_image(
+            coin_id_resolved,
+            is_mint=is_valid_address(coin_id_resolved),
+            db=db, rpc_url=rpc_url)
+    except Exception:
+        image = None
+    if image:
+        row["image_url"] = image
+    return row
 
 
 def _token_ticker(mint: str, db=None,
@@ -5874,6 +5912,18 @@ def register_routes(app: Flask) -> None:
             "WHERE p.user_id = ? AND p.status = 'pending' "
             "ORDER BY p.created_at DESC, p.id DESC LIMIT 10",
             (user["id"],)).fetchall()]
+        # Each task names its coin by mint address: attach the
+        # stored logo (DB only, no network on render) so the task
+        # line shows the coin's image when one is stored. A task
+        # with no stored logo keeps no image_url key, and the line
+        # reads exactly as before.
+        for _task in signing_tasks:
+            try:
+                _n, _s, _image = stored_display(db, _task["coin_id"])
+            except Exception:
+                _image = None
+            if _image:
+                _task["image_url"] = _image
         try:
             signing_tx_count = db.execute(
                 "SELECT COUNT(*) FROM trade_ledger WHERE user_id = ? "
@@ -6470,6 +6520,29 @@ def register_routes(app: Flask) -> None:
         wl_summary = bot_wl_summary(_db(app), bot_id)
         trades = recent_trades(_db(app), bot_id)
         adjustments = list_adjustments(_db(app), bot_id)
+        # The trades and proposals tables name their coins by mint
+        # address: attach each coin's stored logo (DB only, no
+        # network on render) so the Coin column shows the image
+        # when one is stored. A coin with no stored logo keeps no
+        # image_url key, and its cell reads exactly as before.
+        trades = [dict(t) for t in trades]
+        proposals = [dict(p) for p in proposals]
+        for _row in trades:
+            try:
+                _n, _s, _image = stored_display(_db(app),
+                                                _row.get("coin"))
+            except Exception:
+                _image = None
+            if _image:
+                _row["image_url"] = _image
+        for _row in proposals:
+            try:
+                _n, _s, _image = stored_display(_db(app),
+                                                _row.get("coin_id"))
+            except Exception:
+                _image = None
+            if _image:
+                _row["image_url"] = _image
         # Pit Sweeper: the per-version win/loss record (every trade
         # is tagged with the preset version it ran under) and the
         # shared brain's numbered changelog, so any change can be

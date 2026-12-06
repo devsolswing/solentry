@@ -109,6 +109,16 @@ def _best_pair_incl_graduated(pairs: list) -> dict | None:
     return _best_pair(pairs, dex_ids=GRADUATED_DEX_IDS)
 
 
+def pair_image_url(pair: dict) -> str | None:
+    """The pair's info.imageUrl when it is a usable https image URL
+    on an allowlisted host, else None. Allowlist check only — no
+    network (see coin_meta._https_image_url); callers that render
+    the URL HEAD-verify it first. The import is lazy: coin_meta
+    imports this module, so a top-level import would be circular."""
+    from .coin_meta import _https_image_url
+    return _https_image_url((pair.get("info") or {}).get("imageUrl"))
+
+
 def _entry(mint: str, pair: dict) -> dict:
     changes = pair.get("priceChange") or {}
     def _pct(key):
@@ -150,6 +160,12 @@ def _entry(mint: str, pair: dict) -> dict:
         "mint": mint,
         "symbol": (pair.get("baseToken") or {}).get("symbol") or mint[:8],
         "name": (pair.get("baseToken") or {}).get("name") or "",
+        # The coin's logo, from the same DexScreener pair — the
+        # official image DexScreener indexes for the token. The
+        # allowlist check only (no network here); the page render
+        # HEAD-verifies it before it is shown, so a dead URL never
+        # renders a broken image.
+        "image_url": pair_image_url(pair),
         "price_usd": float(pair["priceUsd"]),
         "change_5m_pct": _pct("m5"),
         "change_1h_pct": _pct("h1"),
@@ -187,11 +203,13 @@ def fetch_mint_identities(mints, http_get=None) -> dict:
     best (highest-liquidity) pump.fun / PumpSwap pair's base token —
     or its Raydium pair when the coin graduated.
 
-    Returns {mint: {"name": str|None, "symbol": str|None}}. A mint
-    with no usable pair, or a pair whose token carries no name or
-    symbol, is left OUT — the caller shows "Unknown coin" with an
-    empty ticker instead of guessing — and any fetch failure
-    returns {}.
+    Returns {mint: {"name": str|None, "symbol": str|None,
+    "image_url": str|None}}. A mint with no usable pair, or a pair
+    whose token carries no name or symbol, is left OUT — the caller
+    shows "Unknown coin" with an empty ticker instead of guessing —
+    and any fetch failure returns {}. The image URL is the pair's
+    info.imageUrl, allowlist-checked only (no network); callers
+    that render it HEAD-verify it first.
     """
     http_get = http_get or _default_get
     wanted = [m for m in dict.fromkeys(mints or []) if m]
@@ -217,7 +235,11 @@ def fetch_mint_identities(mints, http_get=None) -> dict:
                 symbol = base.get("symbol") or None
                 if name is None and symbol is None:
                     continue
-                out[mint] = {"name": name, "symbol": symbol}
+                entry = {"name": name, "symbol": symbol}
+                image = pair_image_url(best)
+                if image is not None:
+                    entry["image_url"] = image
+                out[mint] = entry
         return out
     except Exception:
         return {}
