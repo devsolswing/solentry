@@ -194,9 +194,12 @@ class TestHomeHasNoX(HomeRedoBase):
         self.assertNotIn('aria-label="Back">✕<', html)
 
     def test_bots_and_trenches_keep_back_button(self):
-        # Going back makes sense there — only the home screen
-        # loses the X, because there is nothing to go back from.
-        self.assertIn("data-go-back", self._html("/bots"))
+        # Going back makes sense on Trenches — only the home
+        # screen loses the X, because there is nothing to go
+        # back from. The Bots page lost its back button too in
+        # the v2 remake (James, 2026-12-08: the whole in-page
+        # header is dropped), so it has no data-go-back any more.
+        self.assertNotIn("data-go-back", self._html("/bots"))
         self.assertIn("data-go-back", self._html("/trenches"))
 
 

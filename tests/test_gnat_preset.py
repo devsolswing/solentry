@@ -677,15 +677,17 @@ class TestGnatPresetRoute(GnatBase):
         self.assertEqual(len(rows), 1, "duplicate Gnat bot created")
 
     def test_bots_page_has_the_gnat_button(self):
+        # The Gnat row lives in the Presets popup now (v2
+        # remake) — the old carousel window is gone.
         self._choose_mode("paper")
         html = self.client.get("/bots").data.decode()
-        start = html.find('id="active-bots-list"')
-        end = html.find('id="signer-card"', start)
-        window = html[start:end]
-        self.assertIn('action="/bots/preset/gnat"', window)
-        self.assertIn("🦟", window)
-        self.assertIn("<strong>Gnat</strong>", window)
-        self.assertIn("bold · Buy 18% · Stop 18% · Max 3", window)
+        start = html.find('id="presets-popup"')
+        end = html.find("presets-hint", start)
+        popup = html[start:end]
+        self.assertIn('action="/bots/preset/gnat"', popup)
+        self.assertIn("🦟", popup)
+        self.assertIn("<strong>Gnat</strong>", popup)
+        self.assertIn("bold · Buy 18% · Stop 18% · Max 3", popup)
 
 
 class TestGnatLoopBuys(GnatBase):

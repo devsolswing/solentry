@@ -353,7 +353,15 @@ class TestSearchResultsCarryImage(unittest.TestCase):
 
 
 class TestBotCoinImages(CoinImagesBase):
-    def test_signer_task_shows_stored_image(self):
+    def test_signer_task_image_not_on_bots_page(self):
+        # The Signer tasks panel was DROPPED in the v2 remake
+        # (James, 2026-12-08), so a pending task's stored coin
+        # image no longer renders anywhere on /bots. The task
+        # still exists and its image still shows on the bot
+        # detail page (test_bot_detail_trades_and_proposals_show_image
+        # below); the Bots page itself simply has no tasks panel
+        # any more — the seeded task must not leak into the page
+        # or break it.
         bot_id = self._make_bot()
         self._seed_meta(MINT, DEX_IMG)
         self.db.execute(
@@ -364,7 +372,8 @@ class TestBotCoinImages(CoinImagesBase):
         self.db.commit()
         self._choose_mode("paper")
         html = self._html("/bots")
-        self.assertIn(DEX_IMG, html)
+        self.assertNotIn(DEX_IMG, html)
+        self.assertNotIn("signer-tasks-panel", html)
 
     def test_bot_detail_trades_and_proposals_show_image(self):
         bot_id = self._make_bot()

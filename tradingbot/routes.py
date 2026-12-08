@@ -81,7 +81,8 @@ from .home_holdings import (change_pct_from_points, enrich_row,
 # both the SVG and the % from them, so routes.py no longer calls
 # the wrapper (it still lives in home_holdings.py, used there).
 from .ledger import (bot_24h_pnl, bot_wl_summary, kind_wl_summary,
-                     recent_trades, version_wl_summary)
+                     recent_trades, user_preset_wl_summary,
+                     version_wl_summary)
 from .pit import (current_pit_version, ensure_pit_version_1_0,
                   pit_changelog, pit_version_rules)
 from .rules import (CLYDE_CATEGORY, CLYDE_PRESET_NAME,
@@ -5885,151 +5886,93 @@ def register_routes(app: Flask) -> None:
         data["bots"] = bots
         memecoin_bots = [b for b in bots
                          if b["category"] == TRENCHES_CATEGORY]
-        # The Signer Bot card at the bottom shows what the signing
-        # bot is doing: its current tasks, each with the time it was
-        # tasked, and how many real transactions it has signed.
-        # Pending bot_proposals are the task queue (created_at is
-        # when the task was tasked); trade_ledger mode='real' rows
-        # are the trades the signing bot executed on the configured
-        # network — paper
-        # rows are simulated, never signed, and never counted. A
-        # figure that cannot be read is None, and the template
-        # shows "—" instead of a guess. The Support ID rides along
-        # in _dashboard_data as support_id.
+        # The Signer Bot card at the bottom shows how many real
+        # transactions the signing bot has signed. trade_ledger
+        # mode='real' rows are the trades the signing bot executed
+        # on the configured network — paper rows are simulated,
+        # never signed, and never counted. A figure that cannot
+        # be read is None, and the template shows "—" instead of
+        # a guess. The Support ID rides along in _dashboard_data
+        # as support_id. (The tasks panel under the card was
+        # dropped in the Page 6 v2 remake, James 2026-12-08, so
+        # no pending-proposal query runs here any more.)
         db = _db(app)
-        signing_tasks = [dict(row) for row in db.execute(
-            "SELECT p.id, p.bot_id, p.kind, p.coin_id, p.side, "
-            "p.detail, p.created_at, b.name AS bot_name "
-            "FROM bot_proposals p LEFT JOIN bots b ON b.id = p.bot_id "
-            "WHERE p.user_id = ? AND p.status = 'pending' "
-            "ORDER BY p.created_at DESC, p.id DESC LIMIT 10",
-            (user["id"],)).fetchall()]
-        # Each task names its coin by mint address: attach the
-        # stored logo (DB only, no network on render) so the task
-        # line shows the coin's image when one is stored. A task
-        # with no stored logo keeps no image_url key, and the line
-        # reads exactly as before.
-        for _task in signing_tasks:
-            try:
-                _n, _s, _image = stored_display(db, _task["coin_id"])
-            except Exception:
-                _image = None
-            if _image:
-                _task["image_url"] = _image
         try:
             signing_tx_count = db.execute(
                 "SELECT COUNT(*) FROM trade_ledger WHERE user_id = ? "
                 "AND mode = 'real'", (user["id"],)).fetchone()[0]
         except Exception:
             signing_tx_count = None
-        # Preset bots for the Preset button on Page 6 (Clyde first,
-        # then Trenches, then Scanner): each entry carries its
-        # plain-words rules (from summarize_rules) plus its notes —
-        # the rules the engine cannot enforce as written, stated
-        # plainly — and the URL that creates it. The list is data
-        # (rules.preset_bots), so a new preset is one more entry.
+        # Preset bots for the Presets popup on Page 6 (v2 remake,
+        # James 2026-12-08): the popup lists all 7 presets in
+        # preset_bots() order — Clyde, Trenches, Scanner, Gnat,
+        # Pit Sweeper, Middy, Rex — each with its rules line (the
+        # values its create route writes: strategy 'bold', buy
+        # size, stop loss, max open) and the signed-in user's OWN
+        # stats for that preset (wins / losses / win rate,
+        # paper + real combined — never site-wide, never another
+        # user's numbers). The list is data (rules.preset_bots),
+        # so a new preset is one more entry here plus its create
+        # route. Scanner gets a row here for the first time — it
+        # has a create route but no card in the old preset
+        # window. Each entry also carries the icon the old window
+        # used (Scanner takes the 🎯 its bot cards use).
         presets = [{
             "key": p["key"],
             "name": p["name"],
+            "category": p["category"],
             "tagline": p["tagline"],
+            "rules": p["rules"],
             "rules_lines": summarize_rules(p["rules"]).split("\n"),
             "notes": p["notes"],
             "create_url": url_for(p["endpoint"]),
         } for p in preset_bots()]
-        # The Page 6 preset window is a single Clyde button (owner,
-        # 2026-11-11): only Clyde's stats are rendered there, from
-        # the same stored values the create route writes
-        # (strategy 'bold', buy size 20%, stop loss
-        # CLYDE_STOP_LOSS_PCT, max 3 open). Gnat joined the window
-        # 2026-11-21 as a second button with the same shape: its
-        # stats are the values its create route writes (strategy
-        # 'bold', buy size GNAT_BUY_SIZE_PCT, stop loss
-        # GNAT_STOP_LOSS_PCT, max 3 open).
-        clyde_preset = next(p for p in presets if p["key"] == "clyde")
-        clyde_preset.update({
-            "strategy": "bold",
-            "buy_size_pct": 15,
-            "stop_loss_pct": int(CLYDE_STOP_LOSS_PCT),
-            "max_open_trades": 3,
-        })
-        # Trenches returned to the window 2026-11-24 (James):
-        # second button, same shape — its stats are the values its
-        # create route writes (strategy 'bold', buy size 20%,
-        # stop loss 7%, max 3 open).
-        trenches_preset = next(p for p in presets if p["key"] == "trenches")
-        trenches_preset.update({
-            "strategy": "bold",
-            "buy_size_pct": 20,
-            "stop_loss_pct": 7,
-            "max_open_trades": 3,
-        })
-        gnat_preset = next(p for p in presets if p["key"] == "gnat")
-        gnat_preset.update({
-            "strategy": "bold",
-            "buy_size_pct": GNAT_BUY_SIZE_PCT,
-            "stop_loss_pct": int(GNAT_STOP_LOSS_PCT),
-            "max_open_trades": 3,
-        })
-        # Pit Sweeper joined the window 2026-11-23 as a third
-        # button with the same shape: its stats are the values its
-        # create route writes (strategy 'bold', buy size
-        # PIT_BUY_SIZE_PCT, stop loss PIT_STOP_LOSS_PCT, max 1 open
-        # — one trade at a time, 0.05 SOL from the 0.20 SOL
-        # bankroll cap). The button's name tag carries the active
-        # shared-brain version (1.0 first, then 1.1, 1.2...), read
-        # only here — the version row is seeded by the create
-        # route, never by a page view.
-        pit_preset = next(p for p in presets if p["key"] == "pit")
-        pit_preset.update({
-            "strategy": "bold",
-            "buy_size_pct": PIT_BUY_SIZE_PCT,
-            "stop_loss_pct": PIT_STOP_LOSS_PCT,
-            "max_open_trades": 1,
-        })
+        _preset_card_values = {
+            # key: (strategy, buy_size_pct, stop_loss_pct,
+            #       max_open_trades, icon)
+            "clyde": ("bold", 15, int(CLYDE_STOP_LOSS_PCT), 3, "🔥"),
+            "trenches": ("bold", 20, 7, 3, "📈"),
+            "scanner": ("bold", 15, 7, 3, "🎯"),
+            "gnat": ("bold", GNAT_BUY_SIZE_PCT,
+                     int(GNAT_STOP_LOSS_PCT), 3, "🦟"),
+            "pit": ("bold", PIT_BUY_SIZE_PCT, PIT_STOP_LOSS_PCT,
+                    1, "⛏️"),
+            "middy": ("bold", MIDDY_BUY_SIZE_PCT,
+                      MIDDY_STOP_LOSS_PCT, 2, "🎯"),
+            "rex": ("bold", REX_BUY_SIZE_PCT,
+                    int(REX_STOP_LOSS_PCT), 2, "⚡"),
+        }
+        for _p in presets:
+            _strategy, _buy, _stop, _max, _icon = \
+                _preset_card_values[_p["key"]]
+            _p.update({
+                "strategy": _strategy,
+                "buy_size_pct": _buy,
+                "stop_loss_pct": _stop,
+                "max_open_trades": _max,
+                "icon": _icon,
+                # Per-user per-preset stats, paper + real
+                # combined. The kind splits the two 'Memecoin
+                # build' presets (Trenches vs Rex); every other
+                # preset has a unique category.
+                "wl": user_preset_wl_summary(
+                    _db(app), user["id"], _p["category"],
+                    _p["rules"]["kind"]),
+            })
+        # Pit Sweeper's name tag carries the active shared-brain
+        # version (1.0 first, then 1.1, 1.2...), read only here —
+        # the version row is seeded by the create route, never by
+        # a page view.
         _pit_active = current_pit_version(_db(app))
         _pit_version = (_pit_active["version"] if _pit_active
                         else PIT_PRESET_VERSION_INITIAL)
-        pit_preset["name"] = f"{PIT_PRESET_NAME} v{_pit_version}"
-        # Middy joined the window 2026-11-24 as a fourth button
-        # with the same shape: its stats are the values its create
-        # route writes (strategy 'bold', buy size 20%, stop loss
-        # 5.5%, max 2 open). The card also shows Middy's VERIFIED
-        # PAPER results from the trade ledger (site-wide, paper
-        # mode only) — proof on card, paper results never presented
-        # as real profit. No paper trades yet means no numbers,
-        # never a guess.
-        middy_preset = next(p for p in presets if p["key"] == "middy")
-        middy_preset.update({
-            "strategy": "bold",
-            "buy_size_pct": MIDDY_BUY_SIZE_PCT,
-            "stop_loss_pct": MIDDY_STOP_LOSS_PCT,
-            "max_open_trades": 2,
-            "paper_wl": kind_wl_summary(
-                _db(app), MIDDY_CATEGORY, mode="paper"),
-        })
-        # Rex joined the window 2026-12-03 as a sixth button with
-        # the same shape: its stats are the values its create
-        # route writes (strategy 'bold', buy size 20%, stop loss
-        # 1%, max 2 open). Paper only: the create route forces
-        # paper mode whatever the session mode is.
-        rex_preset = next(p for p in presets if p["key"] == "rex")
-        rex_preset.update({
-            "strategy": "bold",
-            "buy_size_pct": REX_BUY_SIZE_PCT,
-            "stop_loss_pct": int(REX_STOP_LOSS_PCT),
-            "max_open_trades": 2,
-        })
+        next(p for p in presets
+             if p["key"] == "pit")["name"] = (
+                 f"{PIT_PRESET_NAME} v{_pit_version}")
         return render_template("bots.html", **data,
                                memecoin_bots=memecoin_bots,
-                               signing_tasks=signing_tasks,
                                signing_tx_count=signing_tx_count,
-                               presets=presets,
-                               clyde_preset=clyde_preset,
-                               trenches_preset=trenches_preset,
-                               gnat_preset=gnat_preset,
-                               pit_preset=pit_preset,
-                               middy_preset=middy_preset,
-                               rex_preset=rex_preset)
+                               presets=presets)
 
     @app.route("/bots/create", methods=["GET", "POST"])
     @login_required

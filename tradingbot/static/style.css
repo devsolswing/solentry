@@ -447,10 +447,9 @@ body.app-shell.fit-screen .wrap { overflow: hidden; display: flex; flex-directio
 .wallet-page .wallet-balance,
 .wallet-page .wallet-pnl-chart { border: none; box-shadow: none; background: #000; }
 
-/* Bots page (fox layout): balance + eye, + / − / Edit, carousel. */
-.bots-balance { font-size: 30px; font-weight: 900; color: #ffd700; margin: 2px 0 0; display: flex; align-items: center; gap: 10px; }
-.bots-balance-usd { margin: 0 0 4px; }
-.eye-btn { width: 34px; height: 34px; font-size: 16px; }
+/* Bots page (fox layout): + / − / Edit, carousel. The balance
+   line and eye toggle lived here too — deleted with the Page 6
+   v2 remake (James 2026-12-08: drop the balance line). */
 .bot-actions { display: flex; gap: 10px; margin: 6px 0 8px; }
 .square-btn { flex: 0 0 52px; padding: 10px 0; font-size: 24px; text-align: center; border-radius: 12px; }
 .edit-btn { flex: 1; padding: 12px; font-size: 17px; border-radius: 12px; }
@@ -731,7 +730,6 @@ body.app-shell.fit-screen .wrap { padding: 4px 12px 84px; }
 .coin-overlay-img { display: inline-block; width: 32px; height: 32px; vertical-align: middle; margin-right: 6px; }
 .search-result .coin-img { display: inline-block; width: 24px; height: 24px; flex: none; vertical-align: middle; margin-right: 6px; }
 .coin-table-img { display: inline-block; width: 20px; height: 20px; vertical-align: middle; margin-right: 4px; }
-.signer-tasks .coin-img { display: inline-block; width: 20px; height: 20px; vertical-align: middle; margin-right: 4px; }
 .holdings-spark { flex: 0 0 64px; display: flex; align-items: center; }
 .holdings-spark svg { width: 64px; height: 16px; display: block; }
 .holdings-spark:empty { display: none; }
@@ -740,50 +738,55 @@ body.app-shell.fit-screen .wrap { padding: 4px 12px 84px; }
 .holdings-value-live { display: none; }
 
 /* ------------------------------------------------------------------ */
-/* Page 6 (Bots) rebuild — the owner's spec (2026-11-10/11).          */
-/* - Lower scrolling section gone: the assistant (robo logo, red      */
-/*   letters) and the platform-wallet rotating selector (red writing,  */
-/*   two arrows) take the lower half.                                  */
-/* - 2026-11-11: the solid yellow washed the whole page out, so both  */
-/*   sections are now compact BLACK cards with gold borders (red      */
-/*   letters kept) — the page reads black/gold/red like the rest.     */
-/* - Motto "Still on the $GATE?" under the logo row, same large   */
-/*   red italic style as Pages 1-2.                                   */
-/* - Signing-bot dashboard card at the bottom: Support ID, current    */
-/*   tasks with the time each was tasked, transactions signed.        */
-/* - Edit Bot is the same size as Add Bot (one shared action-btn).   */
-/* - App name + logo bigger on this page.                             */
-/* - 2026-11-26: the black crown-tipped "My Bots" banner itself was */
-/*   REMOVED (owner) — nothing in its place. (2026-11-11: the thin  */
-/*   gold bar that used to cross the logo was DELETED — it cut        */
-/*   through the fox, so the logo now sits clean with no bar.)       */
-/* The page stays one screen (fit-screen): the signer card sits
-   at the bottom with its tasks panel hidden until tapped.       */
+/* ------------------------------------------------------------------ */
+/* Page 6 (Bots) v2 remake (James 2026-12-08, approved photo +
+   Presets popup preview): a CLEAN rebuild to the photo, replacing
+   the v5 layers above (which are deleted with this change — this
+   block is the page's single source of truth). Hero: big fox left,
+   big "SolEntry" + one-line "Still on the $GATE?" right. Four
+   buttons, Active Bots, bot cards, Signer card, GATEkeeper +
+   Buy $GATE. NO in-page header and NO balance line (James:
+   drop them); the app topbar and bottom nav stay, as app-wide.
+   The Presets button opens a popup (no carousel swap, no
+   6-second timer any more).
+   Zoom fit (James: "Whole page too big, I pinch out"): the
+   wordmark and the motto are sized from the screen WIDTH (vw),
+   not height — a taller phone used to make the hero wider than
+   the screen, so the page loaded looking zoomed in. The fox
+   stays LIVE SIZE (owner rule — never shrunk, not even on short
+   screens). The viewport meta is untouched (it was never the
+   cause); no maximum-scale / user-scalable=no anywhere. The
+   page stays one screen (fit-screen): the stack must fit one
+   phone screen, so the tightened margins below stay.       */
 /* ------------------------------------------------------------------ */
 .bots-screen .home-logo .fox-logo { width: clamp(96px, 16dvh, 140px); height: clamp(96px, 16dvh, 140px); }
-/* Page 6 wordmark (2026-11-26): solid gold, NOT the .se-title
-   gradient. The gradient paints via background-clip:text, which
-   the phone WebView renders as nothing — the name next to the
-   fox showed blank. Same solid-gold treatment the home page
-   already uses (.home-title .home-wordmark). Scoped to
-   .bots-screen, so the Trenches/Wallet wordmarks and the top-bar
-   brand link keep their gradient. */
-.bots-screen .home-wordmark { font-size: clamp(48px, 9dvh, 68px); background: none; -webkit-text-fill-color: #ffd700; color: #ffd700; }
+/* Page 6 wordmark: solid gold, NOT the .se-title gradient. The
+   gradient paints via background-clip:text, which the phone
+   WebView renders as nothing — the name next to the fox showed
+   blank. Same solid-gold treatment the home page already uses
+   (.home-title .home-wordmark). Sized from the width (vw) so
+   the hero row fits a 360px phone: fox 115px + 12px gap +
+   ~168px of wordmark at 43px = ~295px against 336px of content
+   width. Scoped to .bots-screen, so the Trenches/Wallet
+   wordmarks and the top-bar brand link keep their gradient. */
+.bots-screen .home-wordmark { font-size: clamp(36px, 12vw, 56px); background: none; -webkit-text-fill-color: #ffd700; color: #ffd700; filter: drop-shadow(0 2px 8px rgba(255, 170, 0, .4)); }
 .bots-logo-wrap { position: relative; flex: 0 0 auto; }
+.bots-hero-text { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
+/* Motto on the Bots page: same large red italic style as Pages
+   1-2, on ONE line (the photo shows one line; the old template
+   had a <br> making two). Sized from the width and kept on one
+   line (nowrap) so it can never wrap the hero wider than the
+   screen: ~171px at 20px against ~209px of text-column width
+   on a 360px phone. */
+.bots-screen .bots-motto { flex: 0 0 auto; text-align: left; margin: 0 0 2px; white-space: nowrap; font-size: clamp(16px, 5.5vw, 24px); }
 .bot-actions .action-btn { flex: 1 1 0; padding: 12px 4px; font-size: 16px; font-weight: 700; text-align: center; border-radius: 12px; margin-top: 0; }
 .bot-actions .action-btn:disabled { opacity: .45; cursor: not-allowed; }
-/* Motto on the Bots page: same large red italic style as Pages 1-2,
-   centred under the logo row. */
-.bots-screen .bots-motto { flex: 0 0 auto; text-align: center; margin: 0 0 2px; }
-/* Page 6 fit (2026-11-26, owner): the page is fit-screen with
-   overflow hidden, so the stack must fit one phone screen or the
-   bottom is clipped — the Signer Bot card was cut off. The banner
-   removal above frees ~56px; the rules below tighten the rest.
+/* Page 6 fit: the page is fit-screen with overflow hidden, so
+   the stack must fit one phone screen or the bottom is clipped.
    The fox is NOT shrunk (owner: logo stays live size) and the
    page still does not scroll. GATEkeeper card and Buy $GATE
    button are untouched except for the tightened margins/padding
    every card on this page shares. */
-.bots-screen .home-top { margin: 0 0 4px; }
 .bots-screen .bot-actions { margin: 2px 0 4px; }
 .bots-screen .bot-actions .action-btn { padding: 10px 4px; }
 .bots-screen .carousel-head { margin: 2px 0 4px; }
@@ -792,58 +795,46 @@ body.app-shell.fit-screen .wrap { padding: 4px 12px 84px; }
 .bots-screen .signer-card { margin: 4px 0; }
 .bots-screen .gatekeeper-card { margin: 8px 0; }
 .bots-screen .bots-gate-buy { margin: 4px 0 0; }
-/* Signer bot card (owner, 2026-11-11): a bot card like the ones
-   above it, full-width in the bottom half — .bot-card's 92%
-   carousel slot would stretch it down the page, so the flex
-   basis is reset here. The tasks panel below it is a compact
-   black card with a gold border; it stays hidden until the card
-   is tapped. */
+/* Signer bot card: a bot card like the ones above it,
+   full-width in the bottom half — .bot-card's 92% carousel
+   slot would stretch it down the page, so the flex basis is
+   reset here. The tasks panel below it is GONE (James,
+   2026-12-08, v2 remake), so no panel rules remain. */
 .signer-card { flex: 0 0 auto; width: 100%; margin: 6px 0; }
-.signer-tasks-panel { background: #000; border: 2px solid #ffd700; margin: 6px 0; padding: 10px; flex: 0 0 auto; }
-.signer-tasks-panel h3 { color: #ffd700; margin: 0 0 4px; font-size: 15px; }
-.signer-tasks { list-style: none; margin: 4px 0 0; padding: 0; }
-.signer-tasks li { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; border-top: 1px solid #3a1c10; }
-.signer-tasks a { color: #ffd700; }
-/* Clyde preset button (owner, 2026-11-11): the Clyde card is a
-   carousel item inside #active-bots-list — no separate preset
-   window, no outer wrapper, so the ONLY visible card in that
-   spot is the Clyde button itself. The form takes the same 92%
-   carousel slot as a bot card; the button fills it. Items hide
-   via [hidden] — .bot-card is display:flex, which beats the UA
-   [hidden] rule, so the carousel needs the override. */
-.bot-carousel [hidden] { display: none; }
-#active-bots-list form[data-preset-item] { flex: 0 0 92%; scroll-snap-align: start; margin: 0; }
 /* A <button> needs its UA chrome reset (font, alignment, cursor,
    appearance) so it renders pixel-identical to the
    <a class="card bot-card">. The .card border and black
-   background come through from the shared classes. */
+   background come through from the shared classes. The Presets
+   popup rows are submit buttons, so the reset stays. */
 button.bot-card { font: inherit; text-align: left; cursor: pointer; -webkit-appearance: none; appearance: none; }
 .badge.preset { background: #3a2a00; color: #ffd700; border: 1px solid #ffb300; }
-@media (max-height: 640px) {
-  .bots-screen .home-logo .fox-logo { width: 72px; height: 72px; }
-  .bots-screen .home-wordmark { font-size: 36px; }
-}
-
-/* Bots page v5 rebuild (2026-12-01, owner — concept v5): the
-   header carries the fox + SolEntry + a live Trades Left chip;
-   the hero puts the big fox left with the big wordmark + motto
-   right; every bot card carries live stat lines. The fox is the
-   repo's official gold fox (fox-gold-480.jpg) — no new image
-   was added, and no .fox-logo rule here sets a border (the base
-   rule's single gold circle is the only outline). */
-.bots-header { flex-wrap: wrap; }
-.bots-header-brand { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; }
-.bots-header .fox-logo { width: 36px; height: 36px; margin: 0; flex: 0 0 auto; }
-.bots-header-name { font-size: 22px; font-weight: 900; color: #ffd700; white-space: nowrap; }
-.trades-left-chip { display: inline-flex; align-items: center; border: 2px solid #ffb300; border-radius: 999px; padding: 6px 10px; color: #ffd700; font-weight: 800; font-size: 13px; white-space: nowrap; background: #1a0805; }
-.bots-hero-text { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
-.bots-hero .bots-motto { text-align: left; }
+/* Bot card live stats (concept v5, 2026-12-01): W/L + total
+   closed trades on the left, realized 24h P&L in gold on the
+   right. */
 .bot-stats { display: flex; justify-content: space-between; gap: 12px; margin-top: 5px; }
 .bot-stats-left { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .bot-stats-right { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; flex: 0 0 auto; }
 .bot-stat-label { font-size: 12px; color: #9aa3ad; }
 .bot-stat-value { font-size: 14px; font-weight: 700; color: #e8ecf1; }
 .bot-stats-right .bot-stat-value { color: #ffd700; font-weight: 800; }
+/* Very short screens: shrink the wordmark a step so the page
+   still fits one screen. (The fox is never shrunk — it is the
+   brand, full size.) */
+@media (max-height: 640px) {
+  .bots-screen .home-wordmark { font-size: 36px; }
+}
+/* Presets popup (James 2026-12-08, v2 remake): the standard
+   overlay mechanism (ui.js data-overlay-open / data-overlay-close),
+   same variant language as the Send / Receive popups — pure-black
+   card, gold glow top-left, gold border, full corner radius.
+   The popup scrolls internally if all 7 rows do not fit. */
+.coin-popup.presets-popup { background-color: #000; background-image: radial-gradient(ellipse 70% 45% at 0% 0%, rgba(255, 179, 0, .30), transparent 70%); border: 2px solid #ffb300; border-radius: 16px; box-shadow: 0 0 24px rgba(255, 179, 0, .25); }
+.presets-title { color: #fff; font-size: 28px; font-weight: 900; margin: 0 0 10px; }
+.presets-list { display: flex; flex-direction: column; gap: 10px; }
+.presets-list form { margin: 0; }
+.presets-list .preset-row { width: 100%; flex: 0 0 auto; }
+.presets-stats { color: #ffd700; font-weight: 800; }
+.presets-hint { text-align: center; margin: 12px 0 0; }
 
 /* ------------------------------------------------------------------ */
 /* Home rebuild from scratch (owner, 2026-11-11): Page 3 rebuilt to  */

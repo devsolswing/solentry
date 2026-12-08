@@ -3,55 +3,31 @@
 {% block body_class %}fit-screen{% endblock %}
 {% block content %}
 <div class="home-screen bots-screen">
-  {# Concept v5 header (2026-12-01, owner): the official gold fox
-     + SolEntry + a live Trades Left chip. The chip reads the
-     ledger-truth fuel count (gate_fuel_trades_left from the
-     context processor); paper mode shows "free ~ ∞", and "—"
-     when the fuel cannot be read — never a guess. Logs stays in
-     the header (the page's only route to the Logs page); the
-     Wallet icon is gone — the bottom nav already goes to Wallet.
-     The back button stays (going back makes sense here — only
-     the home screen loses the X). The fox is the repo's official
-     gold fox (fox-gold-480.jpg); no new image was added. #}
-  <div class="home-top bots-header">
-    <button class="icon-btn" type="button" data-go-back data-fallback="/wallet" aria-label="Back">✕</button>
-    <span class="bots-header-brand">
-      <img src="{{ url_for('static', filename='fox-gold-480.jpg') }}" alt="SolEntry fox logo" class="fox-logo bots-header-fox">
-      <span class="bots-header-name">SolEntry</span>
-    </span>
-    <span class="home-top-right">
-      <span class="trades-left-chip" data-trades-left-chip>{% if mode == 'paper' %}Trades Left: free ~ ∞{% elif gate_fuel_trades_left is not none %}Trades Left: {{ gate_fuel_trades_left }}{% else %}Trades Left: —{% endif %}</span>
-      <a class="btn ghost small" href="{{ url_for('dashboard') }}#activity">Logs</a>
-    </span>
-  </div>
-
-  <p class="bots-balance">
-    <span data-balance>{% if mode == 'paper' %}${{ "{:,.2f}".format(portfolio_usd) }} CAD{% else %}{% if portfolio_sol is not none %}{{ "%.4f"|format(portfolio_sol) }} SOL{% else %}Balance unavailable{% endif %}{% endif %}</span>
-    <button class="icon-btn eye-btn" type="button" data-eye-toggle aria-pressed="false" aria-label="Hide or show balance">👁</button>
-  </p>
-  {% if mode != 'paper' and portfolio_usd is not none %}<p class="muted small bots-balance-usd">≈ ${{ "{:,.2f}".format(portfolio_usd) }} USD</p>{% endif %}
-
-  {# Concept v5 hero (2026-12-01, owner): the big fox on the
-     left, the big "SolEntry" + "Still on the $GATE?" on the
-     right — one row instead of the old stacked logo + motto,
-     which frees the height the taller stat cards need. Same
-     classes as before (.home-logo, .fox-logo, .home-wordmark,
-     .fox-tagline, .bots-motto), so the existing size rules still
-     apply: the fox stays live size, the wordmark stays solid
-     gold (the gradient renders blank in the phone WebView). #}
+  {# Bots page v2 remake (James 2026-12-08, approved photo +
+     Presets popup preview): a clean rebuild to the photo —
+     hero with the one-line motto, four buttons, Active Bots,
+     bot cards, Signer card, GATEkeeper + Buy $GATE. The
+     in-page header (back, small fox, Trades Left chip, Logs)
+     and the balance line are GONE (James: drop them); the app
+     topbar and bottom nav stay, as app-wide. The fox stays
+     live size; the wordmark is sized from the screen width so
+     the page loads totally zoomed out. The Presets button
+     opens a popup (no more carousel swap, no 6-second timer):
+     the 7 presets with the user's own stats per preset, and
+     tapping one creates it — same create routes as before. #}
   <div class="home-logo bots-hero">
     <span class="bots-logo-wrap">
     <img src="{{ url_for('static', filename='fox-gold-480.jpg') }}" alt="SolEntry fox logo" class="fox-logo">
     </span>
     <span class="bots-hero-text">
       <span class="se-title home-wordmark">Sol<span class="se-entry">Entry</span></span>
-      <span class="fox-tagline bots-motto">Still on<br>the $GATE?</span>
+      <span class="fox-tagline bots-motto">Still on the $GATE?</span>
     </span>
   </div>
 
   <div class="bot-actions">
     <a class="btn action-btn" href="{{ url_for('bot_create') }}" aria-label="Add a bot">+ Add Bot</a>
-    <button class="btn action-btn" type="button" data-presets-toggle aria-expanded="false" aria-controls="active-bots-list">Presets</button>
+    <button class="btn action-btn" type="button" data-overlay-open="presets-popup" aria-expanded="false" aria-controls="presets-popup">Presets</button>
     {% if bots %}
     <a class="btn danger action-btn" data-delete-target href="{{ url_for('bot_delete_confirm', bot_id=bots[0].id) }}" aria-label="Delete the bot in view">− Delete</a>
     <a class="btn action-btn edit-btn" data-edit-target href="{{ url_for('bot_edit', bot_id=bots[0].id) }}">Edit Bot ✏️</a>
@@ -63,7 +39,7 @@
 
   <div class="bots-section" id="bots-section">
     <div class="carousel-head">
-      <h2><span data-active-title>Active Bots • {{ bots|length }}</span><span data-presets-title hidden>Presets</span></h2>
+      <h2>Active Bots • {{ bots|length }}</h2>
     </div>
 
     <div class="bot-carousel" data-carousel id="active-bots-list">
@@ -73,7 +49,7 @@
          data-delete-url="{{ url_for('bot_delete_confirm', bot_id=b.id) }}">
         <span class="bot-ico" aria-hidden="true">{% if b.category == 'Memecoin build' %}🔥{% elif b.category == 'scanner' %}🎯{% else %}🤖{% endif %}</span>
         <span class="bot-info">
-          <span class="bot-name"><strong>{{ b.name | display_bot_name }}</strong> <span class="bot-status {{ 'on' if b.silent else 'off' }}">{% if b.silent %}● Active{% else %}○ Off{% endif %}</span> {% if b.silent %}<span class="badge silent-on">Silent ON</span>{% else %}<span class="badge silent-off">Silent OFF</span>{% endif %}</span>
+          <span class="bot-name"><strong>{{ b.name | display_bot_name }}</strong> <span class="bot-status {{ 'on' if b.silent else 'off' }}">{% if b.silent %}● Active{% else %}● Off{% endif %}</span> {% if b.silent %}<span class="badge silent-on">Silent ON</span>{% else %}<span class="badge silent-off">Silent OFF</span>{% endif %}</span>
           <span class="bot-id">ID: {{ b.id }}</span>
           <span class="muted small">Created: {{ b.created_at[:16] }}</span>
           <span class="muted small">{{ b.strategy }} · Buy {{ b.buy_size_pct }}% · Stop {{ b.stop_loss_pct }}% · Max {{ b.max_open_trades }}</span>
@@ -99,126 +75,20 @@
       </a>
       {% endfor %}
       {% if not bots %}<p class="muted" data-active-item>No bots yet — create your first one.</p>{% endif %}
-      {# Clyde preset button (owner, 2026-11-11): ONE list, contents
-         swap — the Clyde card is a carousel item alongside the
-         active bot cards, hidden until Presets is tapped. Button
-         ONLY: no description, no rules, no notes. It looks
-         identical to an active bot card (same card + 🔥 icon +
-         chevron) and POSTs to create Clyde, landing on the bot
-         details page. #}
-      <form method="post" action="{{ clyde_preset.create_url }}" data-preset-item hidden>
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <button class="card bot-card" type="submit" aria-label="Create the Clyde bot">
-          <span class="bot-ico" aria-hidden="true">🔥</span>
-          <span class="bot-info">
-            <span class="bot-name"><strong>{{ clyde_preset.name }}</strong> <span class="badge preset">Preset</span></span>
-            <span class="muted small">{{ clyde_preset.strategy }} · Buy {{ clyde_preset.buy_size_pct }}% · Stop {{ clyde_preset.stop_loss_pct }}% · Max {{ clyde_preset.max_open_trades }}</span>
-          </span>
-          <span class="bot-arrow" aria-hidden="true">›</span>
-        </button>
-      </form>
-      {# Trenches preset button (returned 2026-11-24, James): same
-         shape as Clyde's — a carousel item alongside the active
-         bot cards, hidden until Presets is tapped. Button ONLY:
-         no description, no rules, no notes. It POSTs to create
-         Trenches (or goes to the existing one), landing on the
-         bot details page. The 📈 icon is the strongest gainer —
-         the Trenches page itself uses 🔥, but Clyde already
-         carries 🔥 on this row, so the card stays distinct. #}
-      <form method="post" action="{{ trenches_preset.create_url }}" data-preset-item hidden>
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <button class="card bot-card" type="submit" aria-label="Create the Trenches bot">
-          <span class="bot-ico" aria-hidden="true">📈</span>
-          <span class="bot-info">
-            <span class="bot-name"><strong>{{ trenches_preset.name }}</strong> <span class="badge preset">Preset</span></span>
-            <span class="muted small">{{ trenches_preset.strategy }} · Buy {{ trenches_preset.buy_size_pct }}% · Stop {{ trenches_preset.stop_loss_pct }}% · Max {{ trenches_preset.max_open_trades }}</span>
-          </span>
-          <span class="bot-arrow" aria-hidden="true">›</span>
-        </button>
-      </form>
-      {# Gnat preset button (2026-11-21): same shape as Clyde's —
-         a carousel item alongside the active bot cards, hidden
-         until Presets is tapped. Button ONLY: no description, no
-         rules, no notes. It POSTs to create Gnat, landing on the
-         bot details page. The 🦟 icon is the gnat. #}
-      <form method="post" action="{{ gnat_preset.create_url }}" data-preset-item hidden>
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <button class="card bot-card" type="submit" aria-label="Create the Gnat bot">
-          <span class="bot-ico" aria-hidden="true">🦟</span>
-          <span class="bot-info">
-            <span class="bot-name"><strong>{{ gnat_preset.name }}</strong> <span class="badge preset">Preset</span></span>
-            <span class="muted small">{{ gnat_preset.strategy }} · Buy {{ gnat_preset.buy_size_pct }}% · Stop {{ gnat_preset.stop_loss_pct }}% · Max {{ gnat_preset.max_open_trades }}</span>
-          </span>
-          <span class="bot-arrow" aria-hidden="true">›</span>
-        </button>
-      </form>
-      {# Pit Sweeper preset button (2026-11-23): same shape as
-         Clyde's and Gnat's — a carousel item alongside the active
-         bot cards, hidden until Presets is tapped. Button ONLY: no
-         description, no rules, no notes. It POSTs to create Pit
-         Sweeper on the active shared-brain version (the name tag
-         carries it, e.g. "Pit Sweeper v1.0"), landing on the bot
-         details page. The ⛏️ icon is the pit. #}
-      <form method="post" action="{{ pit_preset.create_url }}" data-preset-item hidden>
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <button class="card bot-card" type="submit" aria-label="Create the Pit Sweeper bot">
-          <span class="bot-ico" aria-hidden="true">⛏️</span>
-          <span class="bot-info">
-            <span class="bot-name"><strong>{{ pit_preset.name }}</strong> <span class="badge preset">Preset</span></span>
-            <span class="muted small">{{ pit_preset.strategy }} · Buy {{ pit_preset.buy_size_pct }}% · Stop {{ pit_preset.stop_loss_pct }}% · Max {{ pit_preset.max_open_trades }}</span>
-          </span>
-          <span class="bot-arrow" aria-hidden="true">›</span>
-        </button>
-      </form>
-      {# Middy preset button (2026-11-24): same shape as the other
-         preset buttons, plus one line the others do not carry —
-         Middy's VERIFIED PAPER results from the trade ledger
-         (site-wide, paper mode only), because James ordered proof
-         on the card. No paper trades yet shows "No paper trades
-         yet" — never a guess, never presented as real profit.
-         The 🎯 icon is the target: mid-exposure, careful aim. #}
-      <form method="post" action="{{ middy_preset.create_url }}" data-preset-item hidden>
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <button class="card bot-card" type="submit" aria-label="Create the Middy bot">
-          <span class="bot-ico" aria-hidden="true">🎯</span>
-          <span class="bot-info">
-            <span class="bot-name"><strong>{{ middy_preset.name }}</strong> <span class="badge preset">Preset</span></span>
-            <span class="muted small">{{ middy_preset.strategy }} · Buy {{ middy_preset.buy_size_pct }}% · Stop {{ middy_preset.stop_loss_pct }}% · Max {{ middy_preset.max_open_trades }}</span>
-            <span class="muted small">{% if middy_preset.paper_wl.trades %}Paper: {{ middy_preset.paper_wl.wins }}W · {{ middy_preset.paper_wl.losses }}L{% if middy_preset.paper_wl.win_rate is not none %} · {{ (middy_preset.paper_wl.win_rate * 100)|round(0) }}%{% endif %} · ${{ "%.2f"|format(middy_preset.paper_wl.net_pnl_usd) }}{% else %}No paper trades yet — results show here once paper trading verifies{% endif %}</span>
-          </span>
-          <span class="bot-arrow" aria-hidden="true">›</span>
-        </button>
-      </form>
-      {# Rex preset button (2026-12-03): same shape as the other
-         preset buttons. Button ONLY: no description, no rules, no
-         notes. It POSTs to create Rex (paper only — the create
-         route forces paper mode whatever the session mode is),
-         landing on the bot details page. The ⚡ icon is the
-         1-minute in-and-out: buy a coin up 5% in a minute, sell
-         it about a minute later. #}
-      <form method="post" action="{{ rex_preset.create_url }}" data-preset-item hidden>
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <button class="card bot-card" type="submit" aria-label="Create the Rex bot">
-          <span class="bot-ico" aria-hidden="true">⚡</span>
-          <span class="bot-info">
-            <span class="bot-name"><strong>{{ rex_preset.name }}</strong> <span class="badge preset">Preset</span></span>
-            <span class="muted small">{{ rex_preset.strategy }} · Buy {{ rex_preset.buy_size_pct }}% · Stop {{ rex_preset.stop_loss_pct }}% · Max {{ rex_preset.max_open_trades }}</span>
-          </span>
-          <span class="bot-arrow" aria-hidden="true">›</span>
-        </button>
-      </form>
     </div>
   </div>
 
-  {# Signer bot card (owner, 2026-11-11): the signing bot as a card
-     like the other bot cards above it — same .card bot-card
+  {# Signer bot card (owner, 2026-11-11): the signing bot as a
+     card like the other bot cards above it — same .card bot-card
      classes, icon, bold name, stats lines, chevron. Inside it:
      the Signer ID and the number of real transactions signed (a
      running count starting at 1). No fee line: the trading fee
      was removed (James, 2026-11-12), so the card shows no fee
-     figure at all. Tapping the card reveals the signing bot's
-     current tasks below it. #}
-  <button class="card bot-card signer-card" type="button" id="signer-card" data-signer-toggle aria-expanded="false" aria-controls="signer-tasks-panel">
+     figure at all. No PnL on this card, ever. The tasks panel
+     under it is GONE (James, 2026-12-08, v2 remake), so the
+     card is a plain card now, not a toggle button — nothing
+     happens when it is tapped. #}
+  <div class="card bot-card signer-card" id="signer-card">
     <span class="bot-ico" aria-hidden="true">✍️</span>
     <span class="bot-info">
       <span class="bot-name"><strong>Signer Bot</strong></span>
@@ -226,18 +96,6 @@
       <span class="muted small" data-signer-tx-count="{{ signing_tx_count if signing_tx_count is not none else '' }}">Transactions signed: {% if signing_tx_count is none %}—{% elif signing_tx_count == 0 %}No signed transactions yet{% else %}{{ signing_tx_count }}{% endif %}</span>
     </span>
     <span class="bot-arrow" aria-hidden="true">›</span>
-  </button>
-  <div class="signer-tasks-panel" id="signer-tasks-panel" hidden>
-    <h3>Current tasks</h3>
-    {% if signing_tasks %}
-    <ul class="signer-tasks">
-      {% for t in signing_tasks %}
-      <li>{% if t.image_url %}<img class="coin-img" src="{{ t.image_url }}" alt="" loading="lazy">{% endif %}<a href="{{ url_for('bot_detail', bot_id=t.bot_id) }}">{{ t.bot_name or "Bot" }} — {{ t.side }} {{ t.coin_id }}</a><span class="muted small">Tasked: {{ t.created_at[:16].replace('T', ' ') }}</span></li>
-      {% endfor %}
-    </ul>
-    {% else %}
-    <p class="muted">No tasks right now.</p>
-    {% endif %}
   </div>
 
   {# GATEkeeper (James, 2026-11-23): the bot that holds the $GATE
@@ -260,94 +118,41 @@
     <span class="bot-arrow" aria-hidden="true">›</span>
   </div>
   <p class="bots-gate-buy"><button class="btn big gate-buy-btn" type="button" data-gate-buy-open>Buy $GATE</button></p>
-</div>
 
-<script nonce="{{ csp_nonce }}">
-/* Presets swap (owner, 2026-11-11): ONE list, contents swap. The
-   Preset button hides the active bot cards inside the carousel
-   and shows the Clyde card in their spot — same layout, header
-   becomes "Presets". There is NO manual switch back: after 6
-   seconds with no input from the user it swaps back to Active
-   Bots on its own. Any input (tap, scroll, key) while Presets is
-   showing resets the 6-second timer, and pressing Preset again
-   counts as input too. */
-var botsSection = document.getElementById('bots-section');
-var presetsToggle = document.querySelector('[data-presets-toggle]');
-var activeList = document.getElementById('active-bots-list');
-var activeTitle = document.querySelector('[data-active-title]');
-var presetsTitle = document.querySelector('[data-presets-title]');
-var PRESETS_IDLE_MS = 6000;
-var presetsIdleTimer = null;
-function clearPresetsIdleTimer() {
-  if (presetsIdleTimer) { clearTimeout(presetsIdleTimer); presetsIdleTimer = null; }
-}
-function setCarouselItems(showingPresets) {
-  if (!activeList) return;
-  activeList.querySelectorAll('[data-active-item]').forEach(function (el) {
-    if (showingPresets) { el.setAttribute('hidden', ''); }
-    else { el.removeAttribute('hidden'); }
-  });
-  activeList.querySelectorAll('[data-preset-item]').forEach(function (el) {
-    if (showingPresets) { el.removeAttribute('hidden'); }
-    else { el.setAttribute('hidden', ''); }
-  });
-}
-function presetsShowing() {
-  if (!activeList) return false;
-  var preset = activeList.querySelector('[data-preset-item]');
-  return !!preset && !preset.hasAttribute('hidden');
-}
-function showActiveBots() {
-  if (!activeList) return;
-  clearPresetsIdleTimer();
-  setCarouselItems(false);
-  activeTitle.removeAttribute('hidden');
-  presetsTitle.setAttribute('hidden', '');
-  botsSection.classList.remove('showing-presets');
-  presetsToggle.setAttribute('aria-expanded', 'false');
-}
-function armPresetsIdleTimer() {
-  if (!presetsShowing()) return;
-  clearPresetsIdleTimer();
-  presetsIdleTimer = setTimeout(showActiveBots, PRESETS_IDLE_MS);
-}
-function showPresets() {
-  if (!activeList) return;
-  setCarouselItems(true);
-  activeTitle.setAttribute('hidden', '');
-  presetsTitle.removeAttribute('hidden');
-  botsSection.classList.add('showing-presets');
-  presetsToggle.setAttribute('aria-expanded', 'true');
-  armPresetsIdleTimer();
-}
-if (presetsToggle && activeList) {
-  /* Pressing Preset again is input, not a toggle back — it just
-     re-shows Presets and restarts the idle timer. */
-  presetsToggle.addEventListener('click', showPresets);
-  /* Any input while Presets is showing restarts the 6s timer. */
-  ['pointerdown', 'touchstart', 'keydown', 'click'].forEach(function (ev) {
-    document.addEventListener(ev, armPresetsIdleTimer, { passive: true, capture: true });
-  });
-  document.addEventListener('scroll', armPresetsIdleTimer, { passive: true, capture: true });
-  window.addEventListener('scroll', armPresetsIdleTimer, { passive: true });
-}
-/* Signer card tap (owner, 2026-11-11): the card is a button like
-   the other bot cards; tapping it reveals the signing bot's
-   current tasks below it, tapping again hides them. The numbers
-   inside the card are server-rendered on page load. */
-var signerToggle = document.querySelector('[data-signer-toggle]');
-var signerPanel = document.getElementById('signer-tasks-panel');
-if (signerToggle && signerPanel) {
-  signerToggle.addEventListener('click', function () {
-    var open = signerPanel.hasAttribute('hidden');
-    if (open) {
-      signerPanel.removeAttribute('hidden');
-      signerToggle.setAttribute('aria-expanded', 'true');
-    } else {
-      signerPanel.setAttribute('hidden', '');
-      signerToggle.setAttribute('aria-expanded', 'false');
-    }
-  });
-}
-</script>
+  {# Presets popup (James 2026-12-08, v2 remake): the Presets
+     button opens this popup — no carousel swap, no 6-second
+     timer any more. One row per preset (all 7, preset_bots()
+     order), each a POST form to that preset's create route, so
+     tapping a row creates the bot (or goes to the existing
+     one) and it shows in Active Bots. Each row shows the
+     rules line (strategy · Buy % · Stop % · Max, the values
+     its create route writes) and the signed-in user's OWN
+     stats for that preset — win rate % and W/L, paper + real
+     combined, from the trade ledger. "Win rate —" when the
+     user has no decided trades for that preset: never a guess,
+     never another user's numbers. #}
+  <div class="overlay hidden" id="presets-popup" role="dialog" aria-label="Presets">
+    <div class="coin-popup presets-popup">
+      <p class="popup-head"><button class="popup-close" type="button" data-overlay-close aria-label="Close">✕</button></p>
+      <h2 class="presets-title">Presets</h2>
+      <div class="presets-list">
+        {% for p in presets %}
+        <form method="post" action="{{ p.create_url }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button class="card bot-card preset-row" type="submit" aria-label="Create the {{ p.name }} bot">
+            <span class="bot-ico" aria-hidden="true">{{ p.icon }}</span>
+            <span class="bot-info">
+              <span class="bot-name"><strong>{{ p.name }}</strong> <span class="badge preset">Preset</span></span>
+              <span class="muted small">{{ p.strategy }} · Buy {{ p.buy_size_pct }}% · Stop {{ p.stop_loss_pct }}% · Max {{ p.max_open_trades }}</span>
+              <span class="bot-stat-value presets-stats">{% if p.wl.wins or p.wl.losses %}Win rate {{ (p.wl.win_rate * 100)|round(0)|int }}% · {{ p.wl.wins }}W · {{ p.wl.losses }}L{% else %}Win rate —{% endif %}</span>
+            </span>
+            <span class="bot-arrow" aria-hidden="true">›</span>
+          </button>
+        </form>
+        {% endfor %}
+      </div>
+      <p class="muted small presets-hint">Tap a bot to create it</p>
+    </div>
+  </div>
+</div>
 {% endblock %}

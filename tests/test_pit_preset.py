@@ -1224,15 +1224,17 @@ class TestPitPresetRoute(PitBase):
         self.assertEqual(len(rows), 1, "duplicate Pit bot created")
 
     def test_bots_page_has_the_pit_button(self):
+        # The Pit row lives in the Presets popup now (v2
+        # remake) — the old carousel window is gone.
         self._choose_mode("paper")
         html = self.client.get("/bots").data.decode()
-        start = html.find('id="active-bots-list"')
-        end = html.find('id="signer-card"', start)
-        window = html[start:end]
-        self.assertIn('action="/bots/preset/pit"', window)
-        self.assertIn("⛏️", window)
-        self.assertIn("<strong>Pit Sweeper v1.0</strong>", window)
-        self.assertIn("bold · Buy 25% · Stop 4.9% · Max 1", window)
+        start = html.find('id="presets-popup"')
+        end = html.find("presets-hint", start)
+        popup = html[start:end]
+        self.assertIn('action="/bots/preset/pit"', popup)
+        self.assertIn("⛏️", popup)
+        self.assertIn("<strong>Pit Sweeper v1.0</strong>", popup)
+        self.assertIn("bold · Buy 25% · Stop 4.9% · Max 1", popup)
 
 
 if __name__ == "__main__":

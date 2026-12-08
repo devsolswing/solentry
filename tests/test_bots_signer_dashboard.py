@@ -9,8 +9,10 @@ Owner's spec (2026-11-11 ~19:25 PST, "data glitch" on Page 6):
   chevron), showing inside it the Signer ID and the number of
   real transactions signed (a running count starting at 1).
   No fee line: the trading fee was removed (James, 2026-11-12),
-  so the card shows no fee figure at all. Tapping the card
-  reveals the signing bot's current tasks.
+  so the card shows no fee figure at all. The tasks panel the
+  card used to toggle was DROPPED in the v2 remake (James,
+  2026-12-08) — the card is a plain <div> now, not a button,
+  and shows no tasks.
 - The numbers are real app data, never invented: the transaction
   count is trade_ledger rows with mode='real' only (paper rows
   are simulated, never signed, never counted). "—" when a
@@ -51,10 +53,11 @@ class TestSignerCard(UiBase):
     def test_card_looks_like_a_bot_card(self):
         # Same classes as the bot cards above it: .card bot-card,
         # icon, bold name, stats lines, chevron. The card is a
-        # <button> (like the Clyde card), not a link.
+        # plain <div> now (v2 remake: the tasks panel it used to
+        # toggle is dropped), not a button.
         html = self._dashboard()
         m = html[html.find('class="card bot-card signer-card"'):]
-        m = m[:m.find("</button>")]
+        m = m[:m.find("</div>")]
         self.assertIn('class="card bot-card signer-card"', m)
         self.assertIn("bot-ico", m)
         self.assertIn("bot-info", m)
@@ -77,10 +80,10 @@ class TestSignerCard(UiBase):
         self.assertIn("Signer ID", html)
         self.assertIn(row["support_id"], html)
 
-    def test_current_tasks_shown_on_tap(self):
-        # The tasks live in a panel hidden until the card is
-        # tapped: the button carries the toggle wiring and the
-        # panel starts hidden.
+    def test_tasks_panel_is_gone(self):
+        # The tasks panel was DROPPED in the v2 remake (James,
+        # 2026-12-08): no toggle wiring, no panel, no "Current
+        # tasks" on Page 6 — even when the bot has pending tasks.
         bot = self._create_bot()
         self.db.execute(
             "INSERT INTO bot_proposals (user_id, bot_id, kind, coin_id, "
@@ -90,25 +93,10 @@ class TestSignerCard(UiBase):
             (self.user_id, bot["id"]))
         self.db.commit()
         html = self._dashboard()
-        self.assertIn('data-signer-toggle', html)
-        self.assertIn('aria-controls="signer-tasks-panel"', html)
-        self.assertIn('aria-expanded="false"', html)
-        self.assertIn('id="signer-tasks-panel"', html)
-        panel = html[html.find('id="signer-tasks-panel"'):]
-        self.assertIn("hidden", panel[:80])
-        self.assertIn("Current tasks", html)
-        self.assertIn("SOL", html)
-        self.assertIn("buy", html)
-        # The time it was tasked, shown with the task.
-        self.assertIn("2026-11-11 06:30", html)
-        # The tap toggles the panel (JS, in the page script).
-        self.assertIn("signerPanel.removeAttribute('hidden')", html)
-        self.assertIn("signerPanel.setAttribute('hidden', '')", html)
-
-    def test_empty_tasks_state_is_honest(self):
-        html = self._dashboard()
-        self.assertIn("Current tasks", html)
-        self.assertIn("No tasks right now.", html)
+        self.assertNotIn("data-signer-toggle", html)
+        self.assertNotIn("signer-tasks-panel", html)
+        self.assertNotIn("Current tasks", html)
+        self.assertNotIn("No tasks right now.", html)
 
     def test_transaction_count_counts_real_signed_trades_only(self):
         bot = self._create_bot()

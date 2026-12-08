@@ -160,11 +160,16 @@ class TestBotsPage6(UiBase):
                       css)
         self.assertIsNotNone(m, "no bots-page logo size rule")
         self.assertGreaterEqual(int(m.group(1)), 96)
-        # Bots-page wordmark is bigger than the base (base: 32–44px).
-        m = re.search(r"\.bots-screen[^{]*\.home-wordmark\s*\{[^}]*font-size:\s*clamp\((\d+)px",
+        # Bots-page wordmark is bigger than the base (base: 32–44px)
+        # and sized from the WIDTH (12vw, v2 remake 2026-12-08):
+        # the old height-based sizing made the hero wider than
+        # the screen on tall phones. At 360px wide it renders
+        # ~43px, at 412px ~49px.
+        m = re.search(r"\.bots-screen[^{]*\.home-wordmark\s*\{[^}]*font-size:\s*clamp\((\d+)px,\s*([\d.]+)vw,\s*(\d+)px\)",
                       css)
         self.assertIsNotNone(m, "no bots-page wordmark size rule")
-        self.assertGreaterEqual(int(m.group(1)), 48)
+        self.assertEqual(m.group(2), "12")
+        self.assertGreaterEqual(int(m.group(3)), 48)
 
     def test_crown_banner_removed(self):
         # The "My Bots" crown banner was REMOVED (owner,

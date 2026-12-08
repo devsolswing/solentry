@@ -424,8 +424,11 @@ class TestBotsPage(UiBase):
         self._choose_mode("paper")
         bot = self._create_bot()
         html = self._html("/bots")
-        self.assertIn("data-balance", html)
-        self.assertIn("data-eye-toggle", html)
+        # The balance line (with its eye toggle) was DROPPED in
+        # the v2 remake (James, 2026-12-08) — no SOL balance,
+        # no USD, no eye on Page 6 any more.
+        self.assertNotIn("data-balance", html)
+        self.assertNotIn("data-eye-toggle", html)
         self.assertIn("fox-logo", html)
         # The logo is the realistic gold fox from the static file —
         # the old flat gold fox was an embedded base64 blob, deleted.

@@ -1294,24 +1294,23 @@ class TestScannerRoutes(unittest.TestCase):
         self.assertEqual(resp.status_code, 302)
         self.assertEqual(len(self._bots()), 1)
 
-    def test_bots_page_has_no_standalone_scanner_card(self):
-        # The scanner lives in Edit Bots under the Memecoin build
-        # category now — its standalone card on the Bots page is
-        # gone, preset route and agent flow unchanged. It appears
-        # on the Bots page only as the bot itself in the carousel:
-        # the preset window is a Clyde button only (owner,
-        # 2026-11-11), so no preset card or tagline remains.
+    def test_bots_page_has_the_scanner_row_in_popup(self):
+        # The scanner HAS a row on the Bots page now — in the
+        # Presets popup (v2 remake, James 2026-12-08): it was
+        # the one preset with a create route but no card, and the
+        # popup is its first surface. It appears only as the
+        # popup row (never in the Active Bots carousel unless
+        # the user created one): the popup shows no preset
+        # taglines, so "∆scanner∆" stays out.
         token = csrf(self.client, "/bots")
         self.client.post("/bots/preset/scanner",
                          data={"csrf_token": token}, follow_redirects=False)
         # First load consumes the creation flash (which names the
-        # scanner); the page itself must not carry the card.
+        # scanner); the page itself must carry the popup row.
         self.client.get("/bots")
         resp = self.client.get("/bots")
         html = resp.get_data(as_text=True)
-        self.assertNotIn("Create the Scanner bot", html)
-        # No preset cards in the window at all — and the Scanner
-        # preset's tagline is gone with them.
+        self.assertIn("Create the Scanner bot", html)
         self.assertNotIn('data-preset=', html)
         self.assertNotIn(SCANNER_DISPLAY, html)
         # The scanner bot itself still lists with the other bots.

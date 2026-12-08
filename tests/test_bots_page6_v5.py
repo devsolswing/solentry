@@ -1,6 +1,9 @@
 """Page 6 (Bots) v5 rebuild — concept v5, owner 2026-12-01.
 
 - Header: official gold fox + SolEntry + live Trades Left chip.
+  (DROPPED in the v2 remake, James 2026-12-08 — see
+  test_bots_page_remake_v2.py; the header tests below now
+  assert the header is gone rather than pinning its chip.)
 - Hero: big fox left, big "SolEntry" + "Still on the $GATE?"
   right, one row.
 - Per-bot cards carry LIVE stats: W/L ratio, total closed
@@ -25,7 +28,6 @@ from unittest import mock
 from helpers import csrf
 from test_ui_rebuild import UiBase
 from tradingbot import routes
-from tradingbot.gate_fuel import get_fuel
 from tradingbot.ledger import record_trade
 
 CONCEPT_NUMBERS = ("0.0010", "$0.16", "+0.0003 SOL", "752",
@@ -119,18 +121,17 @@ class TestBotsV5LiveStats(UiBase):
 
 
 class TestBotsV5Header(UiBase):
-    def test_trades_left_chip_paper(self):
+    def test_v5_header_row_is_gone(self):
+        # The v5 in-page header (title + Trades Left chip +
+        # Logs link) was DROPPED in the v2 remake (James,
+        # 2026-12-08). The app topbar above it stays, app-wide.
         self._choose_mode("paper")
         html = self._html("/bots")
-        self.assertIn("Trades Left:", html)
-        self.assertIn("Trades Left: free ~ ∞", html)
-        self.assertIn("data-trades-left-chip", html)
-
-    def test_trades_left_chip_real_is_ledger_truth(self):
-        self._choose_mode("devnet")
-        html = self._html("/bots")
-        left = get_fuel(self.db, self.user_id)["trades_remaining"]
-        self.assertIn("Trades Left: %s" % left, html)
+        self.assertNotIn("bots-header", html)
+        self.assertNotIn("Trades Left:", html)
+        self.assertNotIn("bots-trades-left", html)
+        self.assertNotIn("data-trades-left-chip", html)
+        self.assertNotIn("/dashboard#activity", html)
 
     def test_hero_fox_left_wordmark_motto_right(self):
         self._choose_mode("paper")
@@ -158,7 +159,10 @@ class TestBotsV5SignerCard(UiBase):
         html = self._html("/bots")
         start = html.find('class="card bot-card signer-card"')
         self.assertNotEqual(start, -1, "signer card not found")
-        end = html.find("</button>", start)
+        # The card is a plain <div> now (v2 remake: the tasks
+        # panel it used to toggle is dropped), so the slice ends
+        # at the GATEkeeper card below it.
+        end = html.find("gatekeeper-card", start)
         return html[start:end]
 
     def test_signer_id_is_dynamic_and_no_pnl(self):
@@ -183,8 +187,9 @@ class TestBotsV5Buttons(UiBase):
         self.assertIn('href="/bots/create"', html)
         self.assertEqual(
             self.client.get("/bots/create").status_code, 200)
-        # Presets: the toggle swaps the carousel to preset forms.
-        self.assertIn("data-presets-toggle", html)
+        # Presets: opens the popup listing the 7 presets (v2
+        # remake) — the old carousel swap + 6s timer are gone.
+        self.assertIn('data-overlay-open="presets-popup"', html)
         self.assertIn("Presets", html)
         # Delete: the confirm page for the bot in view loads.
         self.assertIn(

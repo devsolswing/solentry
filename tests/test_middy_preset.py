@@ -1425,20 +1425,35 @@ class TestMiddyRoutes(MiddyBase):
         self.assertEqual(count, 1)
 
     def test_bots_page_shows_the_middy_card(self):
+        # The Middy row lives in the Presets popup now (v2
+        # remake): with no trades yet it shows "Win rate —",
+        # never a guess.
         resp = self.client.get("/bots")
         html = resp.get_data(as_text=True)
         self.assertIn("Middy", html)
-        self.assertIn("No paper trades yet", html)
+        start = html.find('id="presets-popup"')
+        popup = html[start:html.find("presets-hint", start)]
+        middy = popup[popup.find("Middy"):]
+        middy = middy[:middy.find("</form>")]
+        self.assertIn("Win rate —", middy)
 
     def test_bots_page_shows_paper_results_once_they_exist(self):
+        # One paper win on Middy: the popup row shows the
+        # combined per-user stats — "Win rate 100% · 1W · 0L".
+        # (The old split "Paper:" / "Real:" lines are gone with
+        # the old preset window; stats are paper + real combined
+        # now, James 2026-12-08.)
         bot_id = self._insert_bot(rules=middy_ruleset())
         record_trade(self.db, self.user_id, bot_id, "A", "sell",
                      1.0, 90.0, 90.0, pnl_usd=5.0, mode="paper",
                      now=_now())
         resp = self.client.get("/bots")
         html = resp.get_data(as_text=True)
-        self.assertIn("Paper:", html)
-        self.assertIn("1W", html)
+        start = html.find('id="presets-popup"')
+        popup = html[start:html.find("presets-hint", start)]
+        middy = popup[popup.find("Middy"):]
+        middy = middy[:middy.find("</form>")]
+        self.assertIn("Win rate 100% · 1W · 0L", middy)
 
     def test_bot_detail_shows_the_site_wide_aggregate(self):
         bot_id = self._insert_bot(rules=middy_ruleset())

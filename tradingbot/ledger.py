@@ -192,6 +192,44 @@ def kind_wl_summary(db: sqlite3.Connection, category: str,
     }
 
 
+def user_preset_wl_summary(db: sqlite3.Connection, user_id: int,
+                           category: str, kind: str) -> dict:
+    """Wins, losses, win rate and net P&L for ONE preset kind, for
+    ONE user only — the signed-in user's own bots of that preset,
+    paper + real combined (no mode filter: James, 2026-12-08).
+    A preset is identified by its bots.category plus the
+    rules_json kind: the two 'Memecoin build' presets share a
+    category, so category alone would lump Trenches and Rex
+    together — the kind ('trenches' vs 'rex') splits them. Clyde
+    and Scanner share the kind 'scanner' but differ in category,
+    so the pair is unique for every preset. Only the signed-in
+    user's own trades are counted — never site-wide:
+    kind_wl_summary sums all users and must NOT be used for a
+    user's own stats. Same counting convention as
+    bot_wl_summary: a closed sell counts, win=1 is a win, win=0
+    is a loss, a break-even sell counts as neither; win rate is
+    wins / (wins + losses), None when nothing is decided."""
+    rows = db.execute(
+        "SELECT t.pnl_usd, t.win FROM trade_ledger t "
+        "JOIN bots b ON b.id = t.bot_id "
+        "WHERE t.user_id = ? AND b.user_id = ? AND b.category = ? "
+        "AND b.rules_json LIKE ? AND t.side = 'sell' "
+        "AND t.pnl_usd IS NOT NULL",
+        (user_id, user_id, category, '%"kind": "' + kind + '"%')
+        ).fetchall()
+    wins = sum(1 for r in rows if r["win"] == 1)
+    losses = sum(1 for r in rows if r["win"] == 0)
+    net = sum(float(r["pnl_usd"]) for r in rows)
+    decided = wins + losses
+    return {
+        "trades": len(rows),
+        "wins": wins,
+        "losses": losses,
+        "win_rate": (wins / decided) if decided else None,
+        "net_pnl_usd": net,
+    }
+
+
 def version_wl_summary(db: sqlite3.Connection, bot_id: int) -> list:
     """Win rate and net P&L per preset version for one bot, from
     its closed sells — so v1.1 can be compared against v1.0 on

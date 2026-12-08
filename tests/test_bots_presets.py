@@ -1,20 +1,23 @@
-"""Preset bots on Page 6 (Bots) — the owner's spec (2026-11-11).
+"""Preset bots on Page 6 (Bots) — the owner's spec (2026-11-11),
+rebuilt as a popup in the v2 remake (James, 2026-12-08).
 
 - A Preset button sits in the bot-actions row (same action-btn
-  style as Add Bot / Edit Bot) and swaps the contents of the ONE
-  Active Bots carousel: the header becomes "Presets", the active
-  bot cards hide and the Clyde card shows in their spot, same
-  layout. After 6 seconds with no input from the user it swaps
-  back to Active Bots on its own — there is no manual switch
-  back, and any input (tap, scroll, key) restarts the 6-second
-  timer. There is NO separate preset window or preset list
-  element anywhere on the page.
-- The preset view is a BUTTON ONLY (owner, 2026-11-11 ~10:31
-  PST, structure corrected ~10:43 PST): one Clyde button, no
-  description, no rules, no notes. It looks identical to an
-  active bot card (🔥, Clyde, gold Preset pill, its stats line)
-  and POSTs to /bots/preset/clyde, which creates Clyde (or goes
-  to the existing one) and lands on the bot details page.
+  style as Add Bot / Edit Bot) and opens a POPUP listing each
+  preset with the signed-in user's own stats (win rate % and
+  W/L, paper + real combined). Tapping a row POSTs to that
+  preset's create route, which creates the bot (or goes to the
+  existing one) and lands on the bot details page, where it
+  shows in Active Bots. The old carousel swap and the 6-second
+  idle timer are GONE — there is no data-presets-toggle, no
+  PRESETS_IDLE_MS, no preset items in the carousel.
+- The popup rows are BUTTONS ONLY (owner, 2026-11-11 ~10:31
+  PST, structure corrected ~10:43 PST): one button per preset,
+  no description, no rules text, no notes. Each looks identical
+  to an active bot card (icon, name, gold Preset pill, its
+  rules line and its stats line). SEVEN buttons — Clyde,
+  Trenches, Scanner, Gnat, Pit Sweeper, Middy and Rex.
+  Scanner has a create route but never had a card in the old
+  preset window; the popup is its first surface.
 - Clyde (owner's exact rules): scan the pump.fun trenches every
   30 seconds; hard minimum market cap $45,000 CAD; top-10 wallets
   under 12% of supply; entry is a Z-score (buy pressure 2.5
@@ -43,13 +46,20 @@ from tradingbot.rules import (clyde_ruleset, preset_bots,
 
 
 class TestBotsPresets(UiBase):
+    def _popup(self, html):
+        start = html.find('id="presets-popup"')
+        self.assertNotEqual(start, -1, "no presets popup")
+        end = html.find("presets-hint", start)
+        return html[start:end]
+
     def test_preset_button_present_same_style_as_add_bot(self):
         self._choose_mode("paper")
         html = self._html("/bots")
         self.assertIn("Presets", html)
-        self.assertIn("data-presets-toggle", html)
-        # The button controls the one carousel list.
-        self.assertIn('aria-controls="active-bots-list"', html)
+        # The button opens the popup (v2 remake) — no carousel
+        # toggle any more.
+        self.assertIn('data-overlay-open="presets-popup"', html)
+        self.assertNotIn("data-presets-toggle", html)
         self.assertNotIn('aria-controls="preset-list"', html)
         # Same sizing class as Add Bot / Edit Bot.
         m = re.search(r'class="([^"]*action-btn[^"]*)"[^>]*>Presets',
@@ -57,229 +67,116 @@ class TestBotsPresets(UiBase):
         self.assertIsNotNone(m, "Presets button not found")
         self.assertIn("action-btn", m.group(1).split())
 
-    def test_clyde_card_hidden_by_default_in_carousel(self):
-        """One list, contents swap (owner, 2026-11-11 ~10:43 PST):
-        the Clyde card is a carousel item inside #active-bots-list,
-        hidden until the Presets button opens it. There is NO
-        separate preset list element anywhere on the page."""
+    def test_no_carousel_swap_no_idle_timer(self):
+        """The old flow swapped the carousel in place and
+        auto-returned after 6s idle. Both are gone in the v2
+        remake (James, 2026-12-08): the preset rows live in the
+        popup only, never in the carousel."""
         self._choose_mode("paper")
         html = self._html("/bots")
-        self.assertNotIn('id="preset-list"', html)
-        self.assertNotIn("preset-list", html)
-        self.assertNotIn("bots-presets", html)
-        # The Clyde card lives INSIDE the one carousel, after the
-        # active bot cards and before the signer card.
-        carousel = html.find('id="active-bots-list"')
-        self.assertGreater(carousel, -1, "carousel not found")
-        clyde = html.find("data-preset-item", carousel)
-        self.assertGreater(clyde, -1, "Clyde card not in carousel")
-        self.assertLess(clyde, html.find('id="signer-card"', carousel))
-        # Hidden until the Presets button opens it.
-        m = re.search(r'<form[^>]*data-preset-item[^>]*>', html)
-        self.assertIsNotNone(m, "Clyde form not found")
-        self.assertIn("hidden", m.group(0))
-        # Items hide via [hidden] — .bot-card is display:flex,
-        # which beats the UA [hidden] rule, so the carousel needs
-        # the override.
+        self.assertNotIn("data-preset-item", html)
+        self.assertNotIn("PRESETS_IDLE_MS", html)
+        self.assertNotIn("showActiveBots", html)
+        self.assertNotIn("setCarouselItems", html)
+        self.assertNotIn("data-presets-title", html)
+        self.assertNotIn("data-active-title", html)
+        js = open("tradingbot/static/ui.js").read()
+        self.assertNotIn("showActiveBots", js)
+        self.assertNotIn("PRESETS_IDLE_MS", js)
         css = open("tradingbot/static/style.css").read()
-        self.assertIn(".bot-carousel [hidden]", css)
+        self.assertNotIn(".bot-carousel [hidden]", css)
+        self.assertNotIn("data-preset-item", css)
 
-    def test_preset_swap_single_list_same_carousel(self):
-        """Presets swap the contents of the ONE carousel (owner,
-        2026-11-11 ~10:43 PST): the header carries both titles,
-        the active bot cards and the Clyde card sit in the same
-        list — no second list, no separate preset section."""
-        self._choose_mode("paper")
-        html = self._html("/bots")
-        # One section holds the head + the one carousel.
-        self.assertIn('id="bots-section"', html)
-        section = html[html.find('id="bots-section"'):]
-        self.assertIn('id="active-bots-list"', section)
-        self.assertNotIn("preset-list", section)
-        # Bot cards and the Clyde card are items of that list.
-        self.assertIn("data-active-item", section)
-        self.assertIn("data-preset-item", section)
-        # Header: "Active Bots" shown, "Presets" hidden until swap.
-        m = re.search(r'<span data-active-title>([^<]*)</span>', html)
-        self.assertIsNotNone(m, "active title not found")
-        self.assertIn("Active Bots", m.group(1))
-        m = re.search(r'<span data-presets-title([^>]*)>([^<]*)</span>',
-                      html)
-        self.assertIsNotNone(m, "presets title not found")
-        self.assertIn("hidden", m.group(1))
-        self.assertIn("Presets", m.group(2))
-        # No arrow-hiding rule any more: the < and > buttons were
-        # removed (owner, 2026-11-26), so there is nothing to hide
-        # while Presets is showing.
-        css = open("tradingbot/static/style.css").read()
-        self.assertNotIn("data-carousel-prev", css)
-        self.assertNotIn("data-carousel-next", css)
-
-    def test_preset_idle_timer_auto_revert_no_manual_toggle(self):
-        """After 6 seconds with no input Presets swaps back to
-        Active Bots on its own; any input restarts the timer; the
-        Preset button is NOT a manual toggle back."""
-        self._choose_mode("paper")
-        html = self._html("/bots")
-        script = html[html.find("PRESETS_IDLE_MS"):]
-        # 6-second idle timeout that restores Active Bots.
-        self.assertIn("PRESETS_IDLE_MS = 6000", html)
-        self.assertIn("setTimeout(showActiveBots, PRESETS_IDLE_MS)",
-                      html)
-        # The restore shows the active bot cards + title and hides
-        # the Clyde card again (one list, contents swap).
-        restore = script[script.find("function showActiveBots"):]
-        restore = restore[:restore.find("function armPresetsIdleTimer")]
-        self.assertIn("setCarouselItems(false)", restore)
-        self.assertIn("activeTitle.removeAttribute('hidden')", restore)
-        self.assertIn("presetsTitle.setAttribute('hidden', '')", restore)
-        swap = script[script.find("function setCarouselItems"):]
-        swap = swap[:swap.find("function presetsShowing")]
-        # Active items unhide, preset items hide.
-        self.assertIn("querySelectorAll('[data-active-item]')", swap)
-        self.assertIn("querySelectorAll('[data-preset-item]')", swap)
-        self.assertIn("removeAttribute('hidden')", swap)
-        self.assertIn("setAttribute('hidden', '')", swap)
-        # The timer only arms while Presets is showing.
-        self.assertIn("function presetsShowing()", html)
-        self.assertIn("if (!presetsShowing()) return;", html)
-        # Input restarts the timer: tap, touch, key, scroll, click.
-        for ev in ("pointerdown", "touchstart", "keydown", "scroll",
-                   "click"):
-            self.assertIn("'%s'" % ev, html)
-        self.assertIn("armPresetsIdleTimer", html)
-        # The Preset button only ever SHOWS presets — pressing it
-        # again re-arms the timer; it never hides the Clyde card.
-        self.assertIn("presetsToggle.addEventListener('click', "
-                      "showPresets)", html)
-        show = script[script.find("function showPresets"):]
-        show = show[:show.find("if (presetsToggle")]
-        self.assertIn("setCarouselItems(true)", show)
-        # showPresets never hides the preset item itself.
-        self.assertNotIn("presetList.setAttribute", show)
-        self.assertNotIn("presetList", show)
-
-    def test_preset_window_is_six_buttons(self):
+    def test_preset_popup_is_seven_buttons(self):
         """Owner (2026-11-11) + Gnat (2026-11-21) + Pit Sweeper
         (2026-11-23) + Middy (2026-11-24) + Trenches returned
-        (2026-11-24) + Rex (2026-12-03): the preset view is
-        BUTTONS ONLY — no description, no rules, no notes. Six
-        buttons, Clyde, Trenches, Gnat, Pit Sweeper, Middy and
-        Rex, each a carousel item like an active bot card (icon,
-        name, gold Preset pill, stats line), each POSTing to
+        (2026-11-24) + Rex (2026-12-03) + Scanner's first card
+        (v2 remake, 2026-12-08): the popup is BUTTONS ONLY — no
+        description, no rules text, no notes. Seven buttons,
+        Clyde, Trenches, Scanner, Gnat, Pit Sweeper, Middy and
+        Rex, each like an active bot card (icon, name, gold
+        Preset pill, rules line, stats line), each POSTing to
         create its preset."""
         self._choose_mode("paper")
         html = self._html("/bots")
-        # No separate preset list element anywhere.
+        # The preset rows live in the popup only — never in the
+        # carousel, and there is no separate preset list element.
         self.assertNotIn("preset-list", html)
-        # Scope to the one carousel (the word "Scanner" must not
-        # appear in the window at all — Trenches is back in it).
-        start = html.find('id="active-bots-list"')
-        end = html.find('id="signer-card"', start)
-        window = html[start:end]
-        # The preset cards are carousel items, hidden by default.
-        self.assertIn("data-preset-item", window)
-        m = re.search(r'<form[^>]*data-preset-item[^>]*>', window)
-        self.assertIsNotNone(m, "Clyde form not found")
-        self.assertIn("hidden", m.group(0))
-        # Six POST forms, to the Clyde, Trenches, Gnat, Pit,
-        # Middy and Rex create routes — in the preset_bots()
-        # order.
-        self.assertEqual(window.count("<form"), 6)
-        self.assertIn('action="/bots/preset/clyde"', window)
-        self.assertIn('action="/bots/preset/trenches"', window)
-        self.assertIn('action="/bots/preset/gnat"', window)
-        self.assertIn('action="/bots/preset/pit"', window)
-        self.assertIn('action="/bots/preset/middy"', window)
-        self.assertIn('action="/bots/preset/rex"', window)
-        order = [window.find(a) for a in (
-            'action="/bots/preset/clyde"',
-            'action="/bots/preset/trenches"',
-            'action="/bots/preset/gnat"',
-            'action="/bots/preset/pit"',
-            'action="/bots/preset/middy"',
-            'action="/bots/preset/rex"')]
+        popup = self._popup(html)
+        # Seven POST forms, to the seven create routes — in the
+        # preset_bots() order.
+        self.assertEqual(popup.count("<form"), 7)
+        for key in ("clyde", "trenches", "scanner", "gnat", "pit",
+                    "middy", "rex"):
+            self.assertIn('action="/bots/preset/%s"' % key, popup)
+        order = [popup.find('action="/bots/preset/%s"' % key)
+                 for key in ("clyde", "trenches", "scanner", "gnat",
+                             "pit", "middy", "rex")]
         self.assertEqual(order, sorted(order),
-                         "preset cards out of order")
+                         "preset rows out of order")
         # The button IS the card: same classes as a bot card.
         m = re.search(r'<button class="([^"]*)" type="submit"',
-                      window)
+                      popup)
         self.assertIsNotNone(m, "Clyde button not found")
         self.assertIn("card", m.group(1).split())
         self.assertIn("bot-card", m.group(1).split())
         # Identical to the Moonshot card: 🔥 icon, name, chevron.
-        self.assertIn("🔥", window)
-        self.assertIn("<strong>Clyde</strong>", window)
-        self.assertIn("bot-arrow", window)
+        self.assertIn("🔥", popup)
+        self.assertIn("<strong>Clyde</strong>", popup)
+        self.assertIn("bot-arrow", popup)
         # Trenches' card: 📈 icon, name, same gold Preset pill.
-        self.assertIn("📈", window)
-        self.assertIn("<strong>Trenches</strong>", window)
+        self.assertIn("📈", popup)
+        self.assertIn("<strong>Trenches</strong>", popup)
+        # Scanner's card: 🎯 icon, name — its first surface.
+        self.assertIn("🎯", popup)
+        self.assertIn("<strong>Scanner</strong>", popup)
         # Gnat's card: 🦟 icon, name, same gold Preset pill.
-        self.assertIn("🦟", window)
-        self.assertIn("<strong>Gnat</strong>", window)
+        self.assertIn("🦟", popup)
+        self.assertIn("<strong>Gnat</strong>", popup)
         # Pit Sweeper's card: ⛏️ icon, name tag with the active
         # version, same gold Preset pill.
-        self.assertIn("⛏️", window)
-        self.assertIn("<strong>Pit Sweeper v1.0</strong>", window)
+        self.assertIn("⛏️", popup)
+        self.assertIn("<strong>Pit Sweeper v1.0</strong>", popup)
         # Gold Preset pill — never "Active" / "Silent ON": no bot
         # exists yet.
-        self.assertIn('badge preset">Preset<', window)
-        self.assertNotIn("Silent ON", window)
-        self.assertNotIn("● Active", window)
-        # Clyde's stats line, same format as a bot card.
-        self.assertIn("bold · Buy 15% · Stop 4% · Max 3", window)
-        # Trenches' stats line, same format as a bot card.
-        self.assertIn("bold · Buy 20% · Stop 7% · Max 3", window)
-        # Gnat's stats line, same format as a bot card.
-        self.assertIn("bold · Buy 18% · Stop 18% · Max 3", window)
-        # Rex's card: ⚡ icon, name, same gold Preset pill.
-        self.assertIn("⚡", window)
-        self.assertIn("<strong>Rex</strong>", window)
-        # Rex's stats line, same format as a bot card.
-        self.assertIn("bold · Buy 20% · Stop 1% · Max 2", window)
-        # Pit Sweeper's stats line, same format as a bot card.
-        self.assertIn("bold · Buy 25% · Stop 4.9% · Max 1", window)
+        self.assertIn('badge preset">Preset<', popup)
+        self.assertNotIn("Silent ON", popup)
+        self.assertNotIn("● Active", popup)
+        # The rules lines, same format as a bot card.
+        self.assertIn("bold · Buy 15% · Stop 4% · Max 3", popup)
+        self.assertIn("bold · Buy 20% · Stop 7% · Max 3", popup)
+        self.assertIn("bold · Buy 15% · Stop 7% · Max 3", popup)
+        self.assertIn("bold · Buy 18% · Stop 18% · Max 3", popup)
+        self.assertIn("bold · Buy 20% · Stop 1% · Max 2", popup)
+        self.assertIn("bold · Buy 25% · Stop 4.9% · Max 1", popup)
+        self.assertIn("bold · Buy 20% · Stop 5.5% · Max 2", popup)
         # No bot-yet lines, no description of any kind.
-        self.assertNotIn("ID:", window)
-        self.assertNotIn("Created:", window)
-        self.assertNotIn("preset-rules", window)
-        self.assertNotIn("preset-note", window)
-        self.assertNotIn("preset-card", window)
-        self.assertNotIn("data-preset=", window)
-        # No other preset in the window at all — Scanner stays out.
-        self.assertNotIn("Scanner", window)
-        self.assertNotIn("/bots/preset/scanner", window)
-        # None of the rules text survives in the window.
-        self.assertNotIn("30 seconds", window)
-        self.assertNotIn("$45,000", window)
-        self.assertNotIn("2.5 standard deviations", window)
-        self.assertNotIn("velocity-swap", window)
+        self.assertNotIn("ID:", popup)
+        self.assertNotIn("Created:", popup)
+        self.assertNotIn("preset-rules", popup)
+        self.assertNotIn("preset-note", popup)
+        self.assertNotIn("preset-card", popup)
+        self.assertNotIn("data-preset=", popup)
+        # None of the rules text survives in the popup.
+        self.assertNotIn("30 seconds", popup)
+        self.assertNotIn("$45,000", popup)
+        self.assertNotIn("2.5 standard deviations", popup)
+        self.assertNotIn("velocity-swap", popup)
 
-    def test_clyde_card_same_carousel_slot_as_bot_card(self):
-        """The Clyde card takes the same carousel slot as a bot
-        card (no outer wrapper, no second card border): the form
-        is a 92% carousel item like .bot-card, the button fills
-        it, and the button carries the card styling (same .card
-        + .bot-card as an active bot card)."""
+    def test_preset_row_same_card_styling(self):
+        """A preset row takes the same card styling as a bot
+        card (no outer wrapper, no second card border): the
+        button fills its form and carries the card styling
+        (same .card + .bot-card as an active bot card)."""
         self._choose_mode("paper")
         self._html("/bots")
         css = open("tradingbot/static/style.css").read()
         # No preset-window styling left at all.
         self.assertNotIn("bots-presets", css)
         self.assertNotIn("preset-list", css)
-        # The Clyde form is a carousel item: same 92% slot and
-        # snap as a bot card.
-        self.assertRegex(
-            css,
-            r"#active-bots-list form\[data-preset-item\]\s*\{[^}]*"
-            r"flex:\s*0 0 92%")
-        self.assertRegex(
-            css,
-            r"#active-bots-list form\[data-preset-item\]\s*\{[^}]*"
-            r"scroll-snap-align:\s*start")
-        # Items hide via [hidden] — .bot-card is display:flex,
-        # which beats the UA [hidden] rule.
-        self.assertIn(".bot-carousel [hidden]", css)
+        # The popup rows are styled as cards in a list.
+        self.assertIn(".presets-list", css)
+        self.assertIn(".preset-row", css)
         # The <button> UA chrome is reset so it renders like the
         # <a class="card bot-card">.
         self.assertIn("button.bot-card", css)
