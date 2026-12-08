@@ -149,10 +149,48 @@ def interval_label(interval_seconds: int) -> str:
 # candle and line views sit in the same box. Up candles are the
 # app's green, down candles its red — data colours only.
 
-def _frame(candles: list, width: int, height: int, unit: str):
-    """(t0, t1, v0, v1, pad_x, pad_y, plot_w, plot_h, slot_w) for the
-    shared candle/line geometry, or None when there is nothing to
-    draw (fewer than two candles)."""
+def _fmt_axis_price(value: float) -> str:
+    """Significant-figure price for a chart axis label: 3 significant
+    figures, the same rule as the live price readout (live.js
+    fmtPrice) — a $0.00000205 coin reads $0.00000205 on the axis,
+    never $0.00. Non-numbers read "—", never a guess."""
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return "—"
+    if not math.isfinite(v):
+        return "—"
+    if v == 0:
+        return "$0"
+    decimals = math.floor(-math.log10(abs(v))) + 3
+    decimals = max(2, min(12, decimals))
+    return f"${v:,.{decimals}f}"
+
+
+def _fmt_time_label(ts_ms: int, span_seconds: float) -> str:
+    """One time-axis label for a candle bucket: the hour ("4 AM")
+    when the chart spans two days or less, the date ("Dec 08")
+    for longer spans. UTC, like every timestamp in this app."""
+    dt = datetime.fromtimestamp(ts_ms / 1000.0, tz=timezone.utc)
+    if span_seconds <= 2 * 86400:
+        return dt.strftime("%I %p").lstrip("0")
+    return dt.strftime("%b %d")
+
+
+# --- SVG rendering --------------------------------------------------------
+# Same frame as pnl.chart_svg (640x200, black, gold border) so the
+# candle and line views sit in the same box. Up candles are the
+# app's green, down candles its red — data colours only.
+
+def _frame(candles: list, width: int, height: int, unit: str,
+           axes: bool = False):
+    """(t0, t1, v0, v1, pad_x, pad_y, plot_w, plot_h, slot_w, span_t,
+    span_v, pad_right, pad_bottom) for the shared candle/line
+    geometry, or None when there is nothing to draw (fewer than two
+    candles). With axes=True the plot leaves a right gutter for
+    price labels and a bottom gutter for time labels; otherwise the
+    gutters equal the left/top padding and the geometry is exactly
+    as before."""
     if len(candles) < 2:
         return None
     t0 = candles[0]["ts"]
@@ -164,29 +202,46 @@ def _frame(candles: list, width: int, height: int, unit: str):
     span_t = (t1 - t0) or 1
     span_v = (v1 - v0) or (abs(v1) * 0.001 or 1.0)
     pad_x, pad_y = 8, 12
-    plot_w = width - 2 * pad_x
-    plot_h = height - 2 * pad_y
+    pad_right = 78 if axes else pad_x
+    pad_bottom = 22 if axes else pad_y
+    plot_w = width - pad_x - pad_right
+    plot_h = height - pad_y - pad_bottom
     slot_w = plot_w / len(candles)
     return (t0, t1, v0, v1, pad_x, pad_y, plot_w, plot_h, slot_w,
-            span_t, span_v)
+            span_t, span_v, pad_right, pad_bottom)
 
 
 def candles_svg(candles: list, width: int = 640, height: int = 200,
-                unit: str = "$") -> str:
+                unit: str = "$", axes: bool = False) -> str:
     """A candlestick SVG from OHLC candles, oldest first. Empty
     string when there are fewer than two candles — the page says so
-    instead of drawing a one-candle chart."""
-    frame = _frame(candles, width, height, unit)
+    instead of drawing a one-candle chart. With axes=True (coin
+    detail page) the SVG also draws a right price axis (6 levels,
+    significant-figure labels, light gridlines) and a bottom time
+    axis (up to 6 labels) — all from the same candles, so the axes
+    can never disagree with the chart. Without axes the two corner
+    labels are drawn exactly as before."""
+    frame = _frame(candles, width, height, unit, axes=axes)
     if frame is None:
         return ""
-    (t0, _t1, v0, v1, pad_x, pad_y, _plot_w, plot_h, slot_w,
-     span_t, span_v) = frame
+    (t0, t1, v0, v1, pad_x, pad_y, plot_w, plot_h, slot_w,
+     span_t, span_v, pad_right, _pad_bottom) = frame
 
     def _y(v):
         return pad_y + (1 - (v - v0) / span_v) * plot_h
 
     body_w = max(2.0, slot_w * 0.6)
     parts = []
+    if axes:
+        # Price gridlines + right-side labels first, so the
+        # candles draw over them.
+        for j in range(6):
+            v = v0 + (v1 - v0) * j / 5
+            y = _y(v)
+            parts.append(
+                f'<line x1="{pad_x}" y1="{y:.1f}" '
+                f'x2="{pad_x + plot_w:.1f}" y2="{y:.1f}" '
+                f'stroke="#262626" stroke-width="1"/>')
     for i, c in enumerate(candles):
         cx = pad_x + (i + 0.5) * slot_w
         up = c["close"] >= c["open"]
@@ -205,16 +260,46 @@ def candles_svg(candles: list, width: int = 640, height: int = 200,
             f'<rect x="{cx - body_w / 2:.1f}" y="{top:.1f}" '
             f'width="{body_w:.1f}" height="{bottom - top:.1f}" '
             f'fill="{colour}"/>')
+    if axes:
+        # Right price axis labels, then the bottom time axis.
+        for j in range(6):
+            v = v0 + (v1 - v0) * j / 5
+            y = _y(v)
+            parts.append(
+                f'<text x="{width - 4}" y="{y + 4:.1f}" fill="#aaa" '
+                f'font-size="11" text-anchor="end">'
+                f'{_fmt_axis_price(v)}</text>')
+        span_seconds = (t1 - t0) / 1000.0
+        n = len(candles)
+        idxs = sorted({round(j * (n - 1) / 5) for j in range(6)})
+        prev_label = None
+        for i in idxs:
+            cx = pad_x + (i + 0.5) * slot_w
+            # Keep the centred label inside the plot (a label on
+            # the first or last candle would otherwise clip).
+            lx = min(max(cx, 24), width - pad_right - 24)
+            label = _fmt_time_label(candles[i]["ts"], span_seconds)
+            if label == prev_label:
+                # A short span can put every tick in one hour —
+                # repeating the same label six times is noise.
+                continue
+            prev_label = label
+            parts.append(
+                f'<text x="{lx:.1f}" y="{height - 6}" fill="#aaa" '
+                f'font-size="11" text-anchor="middle">{label}</text>')
+        labels = ""
+    else:
+        labels = (
+            f'<text x="{pad_x}" y="{pad_y - 2}" fill="#aaa" '
+            f'font-size="11">{unit}{v1:,.2f}</text>'
+            f'<text x="{pad_x}" y="{height - 2}" fill="#aaa" '
+            f'font-size="11">{unit}{v0:,.2f}</text>')
     return (
         f'<svg viewBox="0 0 {width} {height}" width="100%" '
         f'role="img" aria-label="Candlestick chart" '
         f'style="background:#000;border:1px solid #ffb300;'
         f'border-radius:8px">'
-        + "".join(parts) +
-        f'<text x="{pad_x}" y="{pad_y - 2}" fill="#aaa" font-size="11">'
-        f'{unit}{v1:,.2f}</text>'
-        f'<text x="{pad_x}" y="{height - 2}" fill="#aaa" font-size="11">'
-        f'{unit}{v0:,.2f}</text>'
+        + "".join(parts) + labels +
         f'</svg>')
 
 
@@ -233,7 +318,7 @@ def overlay_svg(candles: list, width: int = 640, height: int = 260,
     if frame is None:
         return ""
     (t0, _t1, v0, v1, pad_x, pad_y, _plot_w, plot_h, slot_w,
-     span_t, span_v) = frame
+     span_t, span_v, _pad_right, _pad_bottom) = frame
 
     def _y(v):
         return pad_y + (1 - (v - v0) / span_v) * plot_h
@@ -286,7 +371,7 @@ def line_svg(candles: list, width: int = 640, height: int = 200,
     if frame is None:
         return ""
     (t0, _t1, v0, v1, pad_x, pad_y, _plot_w, plot_h, slot_w,
-     span_t, span_v) = frame
+     span_t, span_v, _pad_right, _pad_bottom) = frame
 
     def _xy(i, v):
         x = pad_x + (i + 0.5) * slot_w

@@ -343,27 +343,37 @@ class TestCoinDetail(HomeBase):
         # Feed ticks so the candlestick chart actually draws.
         self._ingest_ticks()
         html = self._html(f"/coins/{MINT}/detail")
-        for label in ("24hr", "1day", "1w", "1m", "1y", "all-time"):
-            self.assertIn(label, html)
-        self.assertIn("24h high", html)
+        # The range is a dropdown inside the chart card now, not
+        # pills above it (coin detail remake, James 2026-12-08).
+        self.assertIn("data-chart-range-select", html)
+        for label in ("24H", "1D", "1W", "1M", "1Y", "All"):
+            self.assertIn(f">{label}<", html)
+        self.assertIn("24h High", html)
         self.assertIn("$90.0000", html)
-        self.assertIn("24h low", html)
+        self.assertIn("24h Low", html)
         self.assertIn("$80.0000", html)
-        self.assertIn("Buyers / sellers", html)
         self.assertIn("Buyers 60%", html)
         self.assertIn("Sellers 40%", html)
         self.assertIn("<svg", html)
         self.assertIn("Test Coin", html)
 
-    def test_detail_range_buttons_switch_range(self):
+    def test_detail_range_dropdown_switches_range(self):
         html = self._html(f"/coins/{MINT}/detail?range=1w")
-        self.assertIn('class="range-btn active"', html)
-        self.assertIn("1w", html)
+        # The 1W option is selected; the 24H option still links
+        # back to the 24h range.
+        self.assertIn(
+            f'<option value="/coins/{MINT}/detail?range=1w" selected>'
+            f"1W</option>", html)
+        self.assertIn(
+            f'<option value="/coins/{MINT}/detail?range=24h">24H'
+            f"</option>", html)
         html = self._html(f"/coins/{MINT}/detail?range=bogus")
         self.assertEqual(self.client.get(
             f"/coins/{MINT}/detail?range=bogus").status_code, 200)
         # Unknown range falls back to 24h.
-        self.assertIn(f'href="/coins/{MINT}/detail?range=24h"', html)
+        self.assertIn(
+            f'<option value="/coins/{MINT}/detail?range=24h" selected>'
+            f"24H</option>", html)
 
     def test_detail_unknown_coin_404(self):
         self.assertEqual(
@@ -417,7 +427,7 @@ class TestCoinDetail(HomeBase):
         self.assertNotIn('aria-label="Price chart"', html)
         self.assertIn('id="live-chart"', html)
         self.assertIn("Waiting for the first live tick", html)
-        self.assertIn("24h high", html)
+        self.assertIn("24h High", html)
         self.assertIn("—", html)
 
     def test_detail_no_trade_flow_shows_dash_not_a_guess(self):

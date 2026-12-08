@@ -214,7 +214,8 @@ class TestMintDetail(LiveCoinTickBase):
         self.assertEqual(resp.status_code, 200)
         html = resp.get_data(as_text=True)
         self.assertIn("no data", html)
-        self.assertIn("<h1>Unknown coin", html)
+        self.assertIn('<h1 class="coin-detail-title">Unknown coin',
+                      html)
         self.assertIn("Candles are still building", html)
 
 

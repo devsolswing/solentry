@@ -336,8 +336,9 @@ class TestCoinDetailActions(HomeRedoBase):
         # The detail chart is a real candlestick chart (not a
         # every-second redraw): the live price readout still ticks
         # every second, but the chart re-renders at most once per
-        # candle interval, and a corner button switches it to the
-        # regular line view.
+        # candle interval. Candles only now (coin detail remake,
+        # James 2026-12-08) — the line view and its corner toggle
+        # are gone, and the range is a dropdown inside the card.
         html = self._html(f"/coins/{GATE}/detail")
         self.assertIn('id="live-chart"', html)
         self.assertIn(f'data-tick-url="/api/coins/{GATE}/tick"', html)
@@ -345,8 +346,9 @@ class TestCoinDetailActions(HomeRedoBase):
         self.assertIn('id="live-updated"', html)
         self.assertNotIn('id="live-chart-svg"', html)
         self.assertNotIn("updating every second", html)
-        self.assertIn('aria-label="Switch chart view"', html)
-        self.assertIn('id="chart-view-toggle"', html)
+        self.assertNotIn('aria-label="Switch chart view"', html)
+        self.assertNotIn('id="chart-view-toggle"', html)
+        self.assertIn("data-chart-range-select", html)
 
     def test_coin_result_links_back_to_coin(self):
         resp = self.client.post(f"/coins/{GATE}/buy", data={

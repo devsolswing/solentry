@@ -55,10 +55,11 @@ from . import rent_reclaim as rent_reclaim_mod
 from . import seo as seo_mod
 from . import signing_bot as signing_bot_mod
 from . import token_send as token_send_mod
-from .charts import (CHART_RANGES, fetch_market_chart,
-                     fetch_sol_market_stats, fetch_trade_flow,
-                     high_low_24h, mint_candles_from_feed,
-                     search_coins, sol_market_points)
+from .charts import (CHART_RANGES, RANGE_SHORT_LABELS,
+                     fetch_market_chart, fetch_sol_market_stats,
+                     fetch_trade_flow, format_market_cap, high_low_24h,
+                     mint_candles_from_feed, search_coins,
+                     sol_market_points)
 from .coin_meta import ensure_coin_meta, stored_display
 from .config import Config
 from .executor import (execute_real_trade, fix_for_skip_reason,
@@ -3691,16 +3692,18 @@ def register_routes(app: Flask) -> None:
         chart = fetch_market_chart(coin_id_resolved, days, feed=feed)
         # The chart is a real candlestick chart: GeckoTerminal
         # history for the mint from the start, extended live by
-        # the feed's recorded ticks. The line ("regular") view is
-        # drawn from the same candles, so the two views can never
-        # disagree. The market chart is still fetched — the 24h
-        # high/low come from it, as before.
+        # the feed's recorded ticks. Candles only — the line view
+        # is gone (coin detail remake, James 2026-12-08). The
+        # chart draws its own right price axis + bottom time axis
+        # and stands taller (280) now the page scrolls. The market
+        # chart is still fetched — the 24h high/low come from it,
+        # as before.
         chart_interval = candles_mod.interval_for_mint(range_key)
         candles = mint_candles_from_feed(
             coin_id_resolved, chart_interval, feed, days=days)
         chart_error = chart.get("error") if not candles else None
-        candles_svg = candles_mod.candles_svg(candles, unit="$")
-        line_svg = candles_mod.line_svg(candles, unit="$")
+        candles_svg = candles_mod.candles_svg(
+            candles, unit="$", height=280, axes=True)
         # 24h high/low come from the 24-hour series itself, so they
         # always match the chart. When the detail range IS 24h/1day,
         # the range chart is the 24h series — no second fetch.
@@ -3732,14 +3735,20 @@ def register_routes(app: Flask) -> None:
             ).fetchall()
         wallet = _wallet(app, user["id"])
         # Sell form: the holding's SOL value + prefill, so the form
-        # never suggests 0.1 SOL for a holding worth less.
+        # never suggests 0.1 SOL for a holding worth less. The
+        # holdings card shows the same SOL value plus its USD
+        # value (SOL value x live SOL price).
         sol_price = _sol_price_usd()
         held_sol_value, sell_prefill_sol = _sell_prefill_for_row(
             row, sol_price)
+        held_usd_value = (held_sol_value * sol_price
+                          if held_sol_value is not None
+                          and sol_price else None)
         return render_template(
             "coin_detail.html", coin=row, range_key=range_key,
-            ranges=CHART_RANGES, candles_svg=candles_svg,
-            line_svg=line_svg, chart_error=chart_error,
+            ranges=CHART_RANGES, range_short=RANGE_SHORT_LABELS,
+            candles_svg=candles_svg,
+            chart_error=chart_error,
             chart_interval=chart_interval,
             chart_interval_label=(
                 candles_mod.interval_label(chart_interval)
@@ -3748,6 +3757,8 @@ def register_routes(app: Flask) -> None:
             high_24h=high_24h,
             low_24h=low_24h, flow=flow, bots=bots, mode=mode,
             change_24h=change_24h,
+            market_cap_display=format_market_cap(
+                flow.get("market_cap_usd") if flow else None),
             mode_label=_mode_label(mode, _cfg(app)),
             receive_address=wallet["pubkey"] if wallet else "",
             prices_source=prices["source"],
@@ -3761,6 +3772,7 @@ def register_routes(app: Flask) -> None:
             network_label=networks_mod.network_label(_cfg(app).network),
             sol_price_usd=sol_price,
             held_sol_value=held_sol_value,
+            held_usd_value=held_usd_value,
             sell_prefill_sol=sell_prefill_sol)
 
     @app.route("/api/coins/<coin_id>/tick")
@@ -3820,9 +3832,7 @@ def register_routes(app: Flask) -> None:
             days=days)
         return jsonify({"ok": True, "coin_id": resolved,
                         "candles_svg": candles_mod.candles_svg(
-                            candles, unit="$"),
-                        "line_svg": candles_mod.line_svg(
-                            candles, unit="$"),
+                            candles, unit="$", height=280, axes=True),
                         "count": len(candles), "interval": interval,
                         "updated": _now()})
 

@@ -1,50 +1,65 @@
 {% extends "base.html" %}
 {% block title %}{{ coin.name }} — SolEntry{% endblock %}
+{# Coin detail remake (James 2026-12-08): full-screen coin page —
+   no app topbar / bottom nav on this page only (hidden by CSS
+   under body.coin-detail-page), the page scrolls, and the
+   detail-page info lives in the bottom info section. #}
+{% block body_class %}coin-detail-page{% endblock %}
 {% block content %}
-<div class="one-screen">
-  <p><a class="btn ghost small" href="{{ url_for('wallet') }}">← Wallet</a> <a class="btn ghost small" href="{{ url_for('dashboard') }}">Coins</a> <a class="btn small" href="{{ url_for('coin_detail', coin_id=coin.coin_id, range=range_key) }}">↻ Refresh</a></p>
-  <h1>{% if coin.image_url %}<img class="coin-img coin-title-img" src="{{ coin.image_url }}" alt="{{ coin.name }} logo" loading="lazy">{% endif %}{{ coin.name }} <span class="muted">({{ coin.ticker }})</span></h1>
-  <p class="muted small">{{ mode_label }}</p>
-  <p class="big-num" id="live-price" data-live-price="{{ coin.coin_id }}">{% if coin.price is not none %}${{ coin.price|usd_price }}{% else %}no data{% endif %}</p>
+<div class="coin-detail">
+  <p class="coin-detail-back"><a href="{{ url_for('dashboard') }}" aria-label="Back to Coins">←</a></p>
+  <h1 class="coin-detail-title">{% if coin.image_url %}<img class="coin-img coin-title-img coin-detail-img" src="{{ coin.image_url }}" alt="{{ coin.name }} logo" loading="lazy">{% endif %}{% if coin.ticker %}<span class="coin-detail-ticker">{{ coin.ticker }}</span><span class="coin-detail-sparkle" aria-hidden="true">✦</span><span class="coin-detail-name muted">{{ coin.name }}</span>{% else %}{{ coin.name }}{% endif %}</h1>
+  <p class="muted small coin-detail-mode">{{ mode_label }}</p>
+  <p class="coin-detail-price-row"><span class="coin-detail-price" id="live-price" data-live-price="{{ coin.coin_id }}">{% if coin.price is not none %}${{ coin.price|usd_price }}{% else %}no data{% endif %}</span> <span class="coin-detail-usd">USD</span> <span class="coin-detail-mc">MC <strong>{{ market_cap_display }}</strong></span></p>
+  <p class="coin-detail-flow">{% if flow and flow.buys is not none %}<span class="up">Buyers {{ "%.0f"|format(flow.buys_pct) }}%</span> <span class="muted">|</span> <span class="down">Sellers {{ "%.0f"|format(flow.sells_pct) }}%</span>{% else %}Buyers / sellers <span class="muted">—</span>{% endif %}</p>
   <div class="live-chart" id="live-chart" data-tick-url="{{ url_for('coin_tick', coin_id=coin.coin_id) }}" data-coin-id="{{ coin.coin_id }}">
     <p class="muted small live-status">Live price · Last updated <span id="live-updated">—</span></p>
     <p class="muted small" id="live-chart-note">Waiting for the first live tick…</p>
   </div>
-  <p class="muted small">24h <span data-live-change-24h="{{ coin.coin_id }}">{% if change_24h is not none %}<span class="{{ 'up' if change_24h >= 0 else 'down' }}">{% if change_24h >= 0 %}+{% endif %}{{ "%.1f"|format(change_24h) }}%</span>{% else %}<span class="muted">—</span>{% endif %}</span> · Prices: {% if prices_source == 'live' %}live ({{ prices_as_of }}){% else %}unavailable right now{% endif %}</p>
 
-  <div class="chart-ranges" role="group" aria-label="Chart range">
-    {% for key, (label, days) in ranges.items() %}
-    <a class="range-btn{{ ' active' if key == range_key else '' }}" href="{{ url_for('coin_detail', coin_id=coin.coin_id, range=key) }}">{{ label }}</a>
-    {% endfor %}
-  </div>
   <div class="detail-chart" id="detail-chart" data-chart-block data-chart-interval="{{ chart_interval or '' }}" data-chart-range="{{ range_key }}" data-candles-url="{{ url_for('coin_candles', coin_id=coin.coin_id, range=range_key) }}">
+    <div class="chart-card-head">
+      <select class="chart-range-select" data-chart-range-select aria-label="Chart range">
+        {% for key, (label, days) in ranges.items() %}
+        <option value="{{ url_for('coin_detail', coin_id=coin.coin_id, range=key) }}"{{ ' selected' if key == range_key else '' }}>{{ range_short[key] }}</option>
+        {% endfor %}
+      </select>
+    </div>
     {% if candles_svg %}
-    <button class="btn small chart-view-toggle" id="chart-view-toggle" type="button" data-chart-toggle aria-label="Switch chart view">📈 Line</button>
     <div class="chart-view chart-view-candles" data-chart-view="candles">{{ candles_svg|safe }}</div>
-    <div class="chart-view chart-view-line hidden" data-chart-view="line">{{ line_svg|safe }}</div>
-    <p class="muted small">Candlesticks · {{ chart_interval_label }} each · chart refreshes at most once per candle · last refresh <span id="chart-updated">—</span></p>
     {% else %}
     {% if coin.is_mint %}<p class="muted">Candles are still building — no chart history for this token yet. Keep this page open and candles form from live prices.</p>{% else %}<p class="muted">No data yet — no chart history for this range.</p>{% endif %}
     {% endif %}
   </div>
   {% if chart_error and not candles_svg %}<p class="muted small">Chart: {{ chart_error }}</p>{% endif %}
+  <p class="coin-detail-highlow">24h High <strong>{% if high_24h is not none %}${{ high_24h|usd_price }}{% else %}<span class="muted">no data</span>{% endif %}</strong> · 24h Low <strong>{% if low_24h is not none %}${{ low_24h|usd_price }}{% else %}<span class="muted">no data</span>{% endif %}</strong></p>
 
-  <div class="detail-stats">
-    <p>24h high: <strong>{% if high_24h is not none %}${{ high_24h|usd_price }}{% else %}<span class="muted">no data</span>{% endif %}</strong></p>
-    <p>24h low: <strong>{% if low_24h is not none %}${{ low_24h|usd_price }}{% else %}<span class="muted">no data</span>{% endif %}</strong></p>
-    <p>Buyers / sellers (24h): <strong>{% if flow %}Buyers {{ "%.0f"|format(flow.buys_pct) }}% / Sellers {{ "%.0f"|format(flow.sells_pct) }}% <span class="muted small">({{ flow.buys }} buys, {{ flow.sells }} sells)</span>{% else %}<span class="muted">—</span>{% endif %}</strong></p>
+  {% if coin.held > 0 %}
+  <div class="coin-holdings-card">
+    {% if coin.image_url %}<img class="coin-img coin-holdings-img" src="{{ coin.image_url }}" alt="" loading="lazy">{% endif %}
+    <div class="coin-holdings-body">
+      <p class="coin-holdings-sol">{% if held_sol_value is not none %}{{ "%.6f"|format(held_sol_value) }} SOL{% else %}{{ "%.4f"|format(coin.held) }} {{ coin.ticker }}{% endif %}</p>
+      <p class="coin-holdings-usd">{% if held_usd_value is not none %}${{ "%.2f"|format(held_usd_value) }} USD{% else %}—{% endif %}</p>
+      <p class="muted small coin-holdings-meta">You hold {{ "%.4f"|format(coin.held) }} {{ coin.ticker }}{% if coin.avg_price is not none %} at avg ${{ coin.avg_price|usd_price }}{% endif %} · P&amp;L <strong data-live-pnl="{{ coin.coin_id }}" data-live-amount="{{ coin.held }}" data-live-avg="{{ coin.avg_price }}">{% if coin.pnl is not none %}{% if coin.pnl >= 0 %}+{% endif %}${{ "%.2f"|format(coin.pnl) }}{% else %}—{% endif %}</strong></p>
+    </div>
   </div>
-
-  <p>{% if coin.held > 0 %}You hold <strong>{{ "%.4f"|format(coin.held) }}</strong>{% if coin.avg_price is not none %} at avg ${{ coin.avg_price|usd_price }}{% endif %} · P&amp;L <strong data-live-pnl="{{ coin.coin_id }}" data-live-amount="{{ coin.held }}" data-live-avg="{{ coin.avg_price }}">{% if coin.pnl is not none %}{% if coin.pnl >= 0 %}+{% endif %}${{ "%.2f"|format(coin.pnl) }}{% else %}—{% endif %}</strong>{% else %}You hold none of this coin in {{ mode_label }}.{% endif %}</p>
+  {% else %}
+  <p class="muted">You hold none of this coin in {{ mode_label }}.</p>
+  {% endif %}
 
   <div class="coin-actions-row">
-    <button class="btn coin-action-btn" type="button" data-overlay-open="coin-send-overlay">↑ Send</button>
-    <button class="btn coin-action-btn" type="button" data-overlay-open="coin-receive-overlay">↓ Receive</button>
-    <button class="btn coin-action-btn" type="button" data-overlay-open="coin-buy-overlay">Buy</button>
-    <button class="btn coin-action-btn" type="button" data-overlay-open="coin-sell-overlay">Sell</button>
+    <button class="btn coin-action-btn coin-action-buy" type="button" data-overlay-open="coin-buy-overlay"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg><span>BUY</span></button>
+    <button class="btn coin-action-btn coin-action-sell" type="button" data-overlay-open="coin-sell-overlay"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span>SELL</span></button>
+    <button class="btn coin-action-btn coin-action-send" type="button" data-overlay-open="coin-send-overlay"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg><span>Send</span></button>
+    <button class="btn coin-action-btn coin-action-receive" type="button" data-overlay-open="coin-receive-overlay"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span>Receive</span></button>
   </div>
   {% include "_coin_action_windows.html" %}
 
-  <p class="muted small">All amounts are in SOL. Every action ends on a confirmation stating the result, with a way back to this coin.</p>
+  <div class="coin-detail-info">
+    <p class="muted small">24h <span data-live-change-24h="{{ coin.coin_id }}">{% if change_24h is not none %}<span class="{{ 'up' if change_24h >= 0 else 'down' }}">{% if change_24h >= 0 %}+{% endif %}{{ "%.1f"|format(change_24h) }}%</span>{% else %}<span class="muted">—</span>{% endif %}</span> · Prices: {% if prices_source == 'live' %}live ({{ prices_as_of }}){% else %}unavailable right now{% endif %}</p>
+    <p class="muted small">Candlesticks · {{ chart_interval_label }} each · chart refreshes at most once per candle · last refresh <span id="chart-updated">—</span></p>
+    <p class="muted small">All amounts are in SOL. Every action ends on a confirmation stating the result, with a way back to this coin.</p>
+    <p><a class="btn ghost small" href="{{ url_for('wallet') }}">← Wallet</a> <a class="btn ghost small" href="{{ url_for('dashboard') }}">Coins</a> <a class="btn small" href="{{ url_for('coin_detail', coin_id=coin.coin_id, range=range_key) }}">↻ Refresh</a></p>
+  </div>
 </div>
 {% endblock %}

@@ -14,15 +14,16 @@ Rules under test:
   away instead of "still building" — extended live by the feed's
   recorded ticks past the last history candle
   (mint_candles_from_feed / fetch_market_chart with a feed — there
-  is no CoinGecko OHLC any more, and symbols are not coins), with
-  a button in the corner switching to the regular line chart. Both
-  views come from the SAME candles, so they can never disagree. The
-  chart does not redraw every second: live ticks re-render it at
-  most once per candle interval, via the candles endpoint. The
-  price number still updates every second — that is the price, not
-  the chart. GeckoTerminal is chart history display only — never a
-  trading price — and any failure falls back to the feed's ticks
-  alone, never a made-up chart.
+  is no CoinGecko OHLC any more, and symbols are not coins),
+  candles only — the line view and its corner toggle are gone
+  (coin detail remake, James 2026-12-08); the chart draws its own
+  right price axis and bottom time axis, and the range is a
+  dropdown inside the chart card. The chart does not redraw every
+  second: live ticks re-render it at most once per candle interval,
+  via the candles endpoint. The price number still updates every
+  second — that is the price, not the chart. GeckoTerminal is chart
+  history display only — never a trading price — and any failure
+  falls back to the feed's ticks alone, never a made-up chart.
 - Page 3: the homepage balance area has a compact candlestick chart
   with duration options (1h / 1d / 1w / 1m / 1y / All) and the same
   candle/line toggle. Its candles come ONLY from the recorded
@@ -665,30 +666,35 @@ class TestCoinDetailCandles(CandleBase):
         self.addCleanup(self.flow_patch.stop)
         self.addCleanup(self.gt_patch.stop)
 
-    def test_detail_shows_candlesticks_with_toggle_to_line(self):
+    def test_detail_shows_candlesticks_only_with_range_dropdown(self):
         # Held, so the row comes from _coin_rows and carries the
         # feed's real name — an unheld mint's detail row names
-        # nothing but its stored coin_meta.
+        # nothing but its stored coin_meta. Candles only: the line
+        # view and its toggle are gone (coin detail remake, James
+        # 2026-12-08); the range pills are a dropdown inside the
+        # chart card.
         self._hold_mint()
         self._ingest_ticks()
         html = self._html(f"/coins/{MINT}/detail")
-        # Candlestick view is the default; the line view is hidden
-        # behind the corner button.
+        # Candlestick view only — no line view, no toggle.
         self.assertIn('aria-label="Candlestick chart"', html)
-        self.assertIn('aria-label="Price chart"', html)
-        self.assertIn('id="chart-view-toggle"', html)
-        self.assertIn("data-chart-toggle", html)
+        self.assertNotIn('aria-label="Price chart"', html)
+        self.assertNotIn('id="chart-view-toggle"', html)
+        self.assertNotIn("data-chart-toggle", html)
+        self.assertNotIn('data-chart-view="line"', html)
         self.assertIn('data-chart-view="candles"', html)
-        self.assertIn('data-chart-view="line"', html)
-        # The line view is hidden until the button is tapped.
-        self.assertIn('chart-view chart-view-line hidden', html)
+        # The range dropdown lives inside the chart card.
+        self.assertIn("data-chart-range-select", html)
+        for label in ("24H", "1D", "1W", "1M", "1Y", "All"):
+            self.assertIn(f">{label}<", html)
+        self.assertNotIn("chart-ranges", html)
+        self.assertNotIn('class="range-btn', html)
         # Mint candles are 1-minute buckets on the 24h range.
         self.assertIn("1 minute each", html)
-        # The range buttons are untouched.
-        for label in ("24hr", "1day", "1w", "1m", "1y", "all-time"):
-            self.assertIn(label, html)
         # 24h high/low still come from the market chart.
+        self.assertIn("24h High", html)
         self.assertIn("$90.0000", html)
+        self.assertIn("24h Low", html)
         self.assertIn("$80.0000", html)
         # The row names the mint from the mocked feed identity.
         self.assertIn("Test Coin", html)
@@ -720,7 +726,7 @@ class TestCoinDetailCandles(CandleBase):
         # The live price block is still on the page.
         self.assertIn('id="live-chart"', html)
         self.assertIn("Waiting for the first live tick", html)
-        self.assertIn("24h high", html)
+        self.assertIn("24h High", html)
         self.assertIn("—", html)
 
     def test_detail_mint_with_no_feed_history_is_still_building(self):
@@ -739,7 +745,7 @@ class TestCoinDetailCandles(CandleBase):
         self._ingest_ticks()
         html = self._html(f"/coins/{MINT}/detail")
         self.assertIn('aria-label="Candlestick chart"', html)
-        self.assertIn('id="chart-view-toggle"', html)
+        self.assertNotIn('id="chart-view-toggle"', html)
         self.assertIn("1 minute each", html)
 
     def test_candles_endpoint_returns_fresh_svgs(self):
@@ -752,7 +758,10 @@ class TestCoinDetailCandles(CandleBase):
         self.assertEqual(data["count"], 3)
         self.assertEqual(data["interval"], 60)
         self.assertIn("Candlestick chart", data["candles_svg"])
-        self.assertIn("Price chart", data["line_svg"])
+        # Candles only: no line view in the response any more.
+        self.assertNotIn("line_svg", data)
+        # The refreshed SVG carries the axes (right price labels).
+        self.assertIn('text-anchor="end"', data["candles_svg"])
         self.assertIn("updated", data)
 
     def test_candles_endpoint_mint_uses_feed_history(self):
@@ -766,7 +775,7 @@ class TestCoinDetailCandles(CandleBase):
         self.assertEqual(data["count"], 1)
         self.assertEqual(data["interval"], 900)
         self.assertEqual(data["candles_svg"], "")
-        self.assertEqual(data["line_svg"], "")
+        self.assertNotIn("line_svg", data)
 
     def test_candles_endpoint_needs_login(self):
         self.client.get("/logout")

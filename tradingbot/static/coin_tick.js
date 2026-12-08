@@ -148,6 +148,18 @@
   function stop() {
     if (timer) { clearInterval(timer); timer = null; }
   }
+  /* Range dropdown in the chart card (coin detail remake): the
+     old range buttons are gone, so the select navigates to the
+     chosen range — the same server round-trip the buttons used.
+     A static-file handler, not an inline onchange: the CSP
+     forbids inline event handlers. */
+  var rangeSelect = document.querySelector('[data-chart-range-select]');
+  if (rangeSelect) {
+    rangeSelect.addEventListener('change', function () {
+      if (rangeSelect.value) window.location.href = rangeSelect.value;
+    });
+  }
+
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) stop(); else start();
   });

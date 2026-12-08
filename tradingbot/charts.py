@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import math
 import time
 import urllib.parse
 import urllib.request
@@ -55,6 +56,18 @@ CHART_RANGES = {
     "1m": ("1m", 30),
     "1y": ("1y", 365),
     "all": ("all-time", "max"),
+}
+
+# Short range labels for the coin detail page's in-chart dropdown
+# ("1D" in the approved preview): the button labels above are UI
+# only too, but the dropdown shows these compact forms.
+RANGE_SHORT_LABELS = {
+    "24h": "24H",
+    "1d": "1D",
+    "1w": "1W",
+    "1m": "1M",
+    "1y": "1Y",
+    "all": "All",
 }
 
 DEXSCREENER_SEARCH_URL = DEXSCREENER_BASE + "/latest/dex/search?q={}"
@@ -498,9 +511,31 @@ def to_pnl_points(points: list) -> list:
     return out
 
 
+def format_market_cap(value) -> str:
+    """Compact market cap for display: $2,056 / $1.2M / $1.2B.
+    None, a non-number, or a non-positive value reads "—" — the
+    page never guesses a cap."""
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return "—"
+    if not math.isfinite(v) or v <= 0:
+        return "—"
+    if v >= 1e9:
+        return f"${v / 1e9:.1f}B"
+    if v >= 1e6:
+        return f"${v / 1e6:.1f}M"
+    if v >= 1e3:
+        return f"${v:,.0f}"
+    return f"${v:,.2f}"
+
+
 def _flow_from_pair(pair: dict) -> dict | None:
     """Buyers/sellers % from one DexScreener pair's 24h txn counts,
-    or None when the pair has no usable counts. Never guessed."""
+    or None when the pair has no usable counts. Never guessed.
+    The pair's marketCap rides along as market_cap_usd (None when
+    DexScreener has none) — the coin detail page shows it next to
+    the price from this same fetch, no second call."""
     txns = (pair or {}).get("txns") or {}
     h24 = txns.get("h24") or {}
     try:
@@ -511,9 +546,16 @@ def _flow_from_pair(pair: dict) -> dict | None:
     total = buys + sells
     if total <= 0:
         return None
+    try:
+        cap = float((pair or {}).get("marketCap"))
+    except (TypeError, ValueError):
+        cap = None
+    if cap is not None and (not math.isfinite(cap) or cap <= 0):
+        cap = None
     return {"buys": buys, "sells": sells,
             "buys_pct": buys * 100.0 / total,
-            "sells_pct": sells * 100.0 / total}
+            "sells_pct": sells * 100.0 / total,
+            "market_cap_usd": cap}
 
 
 def fetch_trade_flow(coin_id: str, http_get=None) -> dict | None:
