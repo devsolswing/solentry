@@ -253,7 +253,10 @@ class TestHoldingsHalfPanel(HomeRedoBase):
     def test_home_has_send_and_receive(self):
         self._choose_mode("paper")
         html = self._html("/wallet")
-        self.assertIn('href="/wallet/send"', html)
+        # Send opens the send popup now (2026-12-08, owner), not
+        # the send page.
+        self.assertIn('data-overlay-open="home-send-overlay"', html)
+        self.assertIn('id="home-send-overlay"', html)
         self.assertIn('data-overlay-open="home-receive-overlay"', html)
         self.assertIn('id="home-receive-overlay"', html)
         self.assertIn(self.pubkey, html)

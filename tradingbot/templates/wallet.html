@@ -55,12 +55,12 @@
      download icon, Send black/gold-border with a paper-plane icon,
      Receive black/gold-border with a download icon. All four are
      wired to the existing flows — BUY/SELL open the quick-trade
-     popup, Send goes to the Send page, Receive opens the address
-     window. #}
+     popup, Send opens the send popup (2026-12-08, owner: the send
+     page as a popup), Receive opens the address window. #}
   <div class="home-actions-row">
     <button class="btn buy-btn" type="button" data-quick-trade-open data-trade="buy"><span class="home-action-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg></span><span class="home-action-label">BUY</span></button>
     <button class="btn sell-btn" type="button" data-quick-trade-open data-trade="sell"><span class="home-action-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></span><span class="home-action-label">SELL</span></button>
-    <a class="btn ghost send-receive-btn" href="{{ url_for('wallet_send') }}"><span class="home-action-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg></span><span class="home-action-label">Send</span></a>
+    <button class="btn ghost send-receive-btn" type="button" data-overlay-open="home-send-overlay"><span class="home-action-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg></span><span class="home-action-label">Send</span></button>
     <button class="btn ghost send-receive-btn" type="button" data-overlay-open="home-receive-overlay"><span class="home-action-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></span><span class="home-action-label">Receive</span></button>
   </div>
 
@@ -194,6 +194,49 @@
     <p class="addr">{{ receive_address }}</p>
     <p><button class="receive-copy" type="button" data-copy="{{ receive_address }}">Copy address</button></p>
     <p class="home-subtitle">HOME of the $GATE</p>
+  </div>
+</div>
+{# Send window (2026-12-08, owner): the send page as a popup, matching
+   the owner's photo — asset dropdown (SOL + coins held, SOL first),
+   destination, the funds-cannot-be-recovered warning, amount with a
+   live USD line (hidden with no live price), a balance line, and
+   slide to send. Sliding submits step 1; the confirm screen still
+   follows (the two-step rule survives). The send page itself stays
+   until this popup is live and confirmed on the owner's phone. The
+   asset dropdown lists SOL + the coins held in the ACTIVE mode —
+   real mode reads the on-chain holdings, paper mode the paper
+   ledger — defaulting to SOL. #}
+<div class="overlay hidden" id="home-send-overlay" role="dialog" aria-label="Send">
+  <div class="coin-popup send-popup">
+    <p class="popup-head"><button class="popup-close" type="button" data-overlay-close aria-label="Close">✕</button></p>
+    <h2 class="send-popup-title">Send</h2>
+    <form method="post" action="{{ url_for('wallet_send') }}" data-send-popup>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="return_to" value="home">
+      <label>Asset
+        <span class="send-asset">
+          <span class="send-asset-mark" data-send-asset-mark><svg viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="solana-grad-send" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9945FF"/><stop offset="0.55" stop-color="#14F195"/><stop offset="1" stop-color="#00D18F"/></linearGradient></defs><g fill="url(#solana-grad-send)"><polygon points="6.5,4.5 20,4.5 17.5,8 4,8"/><polygon points="6.5,10.25 20,10.25 17.5,13.75 4,13.75"/><polygon points="6.5,16 20,16 17.5,19.5 4,19.5"/></g></svg><img class="hidden" alt="" data-send-asset-img><span class="send-asset-initial hidden" data-send-asset-initial></span></span>
+          <select name="token" data-send-asset aria-label="Asset to send">
+            <option value="SOL" selected data-balance="{% if sol_held is defined and sol_held is not none %}{{ sol_held }}{% endif %}" data-price-usd="{% if sol_price_usd is defined and sol_price_usd is not none %}{{ sol_price_usd }}{% endif %}" data-ticker="SOL" data-image="">SOL — Solana</option>
+            {% for r in coin_rows %}{% if r.held > 0 and r.coin_id != "SOL" %}
+            <option value="{{ r.coin_id }}" data-balance="{{ r.held }}" data-price-usd="{% if r.price is defined and r.price is not none %}{{ r.price }}{% endif %}" data-ticker="{{ r.ticker }}" data-image="{{ r.image_url or '' }}">{{ r.ticker }} — {{ r.name }}</option>
+            {% endif %}{% endfor %}
+          </select>
+        </span>
+      </label>
+      <label>Destination address<input name="destination" required placeholder="Enter destination address"></label>
+      <p class="send-warning">⚠ Make sure the destination address is correct. Funds cannot be recovered if sent to the wrong address.</p>
+      <label>Amount<input type="number" name="amount" step="any" min="0" required placeholder="0.1" data-send-amount></label>
+      <p class="send-usd-line muted small hidden" data-send-usd></p>
+      <p class="send-balance muted small" data-send-balance>{% if sol_held is defined and sol_held is not none %}Balance: {{ "%.4f"|format(sol_held) }} SOL{% else %}Balance unavailable{% endif %}</p>
+      <div class="send-slider" data-send-slider>
+        <div class="send-slider-track">
+          <span class="send-slider-label">Slide to send</span>
+          <span class="send-slider-handle" role="button" tabindex="0" aria-label="Slide to send"><span aria-hidden="true">→</span></span>
+        </div>
+      </div>
+      <button class="btn big send-popup-fallback-submit" type="submit">Review send →</button>
+    </form>
   </div>
 </div>
 {% endblock %}

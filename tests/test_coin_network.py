@@ -101,9 +101,14 @@ class CoinNetworkBase(unittest.TestCase):
         return resp.get_data(as_text=True)
 
     def _overlay(self, html, overlay_id):
-        """The HTML inside one action overlay, for scoped assertions."""
+        """The HTML inside one action overlay, for scoped assertions.
+        The popup div may carry a variant class (e.g. send-popup),
+        so the class match is a prefix, not exact. The close match
+        is the popup's own two-space-indented </div> followed by
+        the overlay's </div> — the send overlay nests slider divs,
+        so a bare </div></div> would stop at the slider."""
         m = re.search(
-            r'id="%s".*?<div class="coin-popup[^"]*">(.*?)</div>\s*</div>'
+            r'id="%s".*?<div class="coin-popup[^"]*">(.*?)  </div>\n</div>'
             % re.escape(overlay_id), html, re.S)
         self.assertIsNotNone(m, f"overlay {overlay_id} missing")
         return m.group(1)

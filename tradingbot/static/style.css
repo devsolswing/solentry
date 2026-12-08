@@ -1002,6 +1002,42 @@ body.coin-detail-page .wrap { padding-bottom: 24px; }
    the UA font reset and full width; the row's own padding, icon
    and text sizes are untouched (Settings rows verbatim). */
 .wallet-page button.wallet-option-row { font: inherit; width: 100%; text-align: left; cursor: pointer; appearance: none; -webkit-appearance: none; }
+/* ------------------------------------------------------------------ */
+/* Send popup (2026-12-08, owner): the send page as a popup, matching
+   the owner's photo — pure black card, gold glow bleeding in from
+   the top-left, big centered white title, gold-bordered rounded
+   inputs, gold warning line, slide to send. Sibling of the Receive
+   popup remake's variant language; the two popups share the overlay
+   mechanism but use distinct classes (.send-popup / .receive-popup)
+   so they never collide. */
+/* ------------------------------------------------------------------ */
+.coin-popup.send-popup { background-color: #000; background-image: radial-gradient(ellipse 70% 45% at 0% 0%, rgba(255, 179, 0, .30), transparent 70%); border: 2px solid #ffb300; border-radius: 16px; box-shadow: 0 0 24px rgba(255, 179, 0, .25); }
+.send-popup-title { text-align: center; font-size: 30px; font-weight: 900; color: #fff; margin: 6px 0 12px; }
+.send-popup-title .coin-overlay-img { vertical-align: -8px; }
+.send-popup .popup-close { color: #fff; }
+.send-popup input[type=text], .send-popup input[type=number] { border-radius: 14px; }
+.send-warning { color: #ffd700; font-size: 14px; margin: 10px 0; }
+.send-balance { margin: 4px 0 0; }
+.send-usd-line { margin: 4px 0 0; }
+/* Asset selector (home popup only): the mark on the left, the
+   dropdown filling the rest, in one gold-bordered rounded box. */
+.send-asset { display: flex; align-items: center; gap: 10px; background: #000; border: 2px solid #ffb300; border-radius: 14px; padding: 4px 10px; margin-top: 4px; }
+.send-asset-mark { flex: 0 0 auto; width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; }
+.send-asset-mark svg { width: 28px; height: 28px; }
+.send-asset-mark img { width: 32px; height: 32px; border-radius: 50%; }
+.send-asset-initial { width: 32px; height: 32px; border-radius: 50%; background: #1a0805; border: 1px solid #ffb300; color: #ffd700; display: inline-flex; align-items: center; justify-content: center; font-weight: 800; }
+.send-asset select { flex: 1 1 auto; min-width: 0; border: none; background: transparent; margin-top: 0; padding: 8px 0; }
+.send-asset select:focus { box-shadow: none; }
+/* Slide to send: wide pill track, gold circular handle on the left,
+   "Slide to send" centered. The handle moves with the drag (JS sets
+   left inline); the .done state parks it at the right end. */
+.send-slider { margin: 16px 0 8px; }
+.send-slider-track { position: relative; height: 56px; background: #1a0805; border: 1px solid #4a1f0d; border-radius: 999px; overflow: hidden; }
+.send-slider-label { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #b9a99a; font-size: 16px; pointer-events: none; }
+.send-slider-handle { position: absolute; left: 4px; top: 4px; width: 48px; height: 48px; border-radius: 50%; background: linear-gradient(180deg, #ffd700, #ff7a18); color: #1a0505; display: flex; align-items: center; justify-content: center; font-size: 24px; font-weight: 900; cursor: grab; touch-action: none; user-select: none; transition: left .25s ease; }
+.send-slider-handle.send-slider-dragging { transition: none; cursor: grabbing; }
+.send-slider.done .send-slider-handle { left: calc(100% - 52px); }
+.send-slider.done .send-slider-label { color: #ffd700; }
 
 /* Page 13 fit one screen (2026-11-30, owner): the page never
    scrolls (fit-screen) and everything — balance window, P&L

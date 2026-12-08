@@ -135,36 +135,51 @@
 </div>
 
 <div class="overlay hidden" id="coin-send-overlay" role="dialog" aria-label="Send {{ coin.name }}">
-  <div class="coin-popup">
+  <div class="coin-popup send-popup">
     <p class="popup-head"><button class="popup-close" type="button" data-overlay-close aria-label="Close">✕</button></p>
-    <h2>{% if coin.image_url %}<img class="coin-img coin-overlay-img" src="{{ coin.image_url }}" alt="{{ coin.name }} logo" loading="lazy">{% endif %}Send {{ coin.name }} ({{ coin.ticker }})</h2>
+    <h2 class="send-popup-title">{% if coin.image_url %}<img class="coin-img coin-overlay-img" src="{{ coin.image_url }}" alt="{{ coin.name }} logo" loading="lazy">{% endif %}Send {{ coin.name }} ({{ coin.ticker }})</h2>
     {% if coin_network.is_solana %}
     {% if coin.is_mint %}
     <p class="muted small">Network: <strong>{{ network_label }}</strong> — this sends {{ coin.ticker }} to the address you enter. Any Solana address works.</p>
-    <p class="muted">Step 1 of 2 — enter the details. Nothing moves yet; the next screen asks you to confirm, then takes you back to this coin.</p>
-    <form method="post" action="{{ url_for('wallet_send') }}">
+    <form method="post" action="{{ url_for('wallet_send') }}" data-send-popup>
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="token" value="{{ coin.coin_id }}">
       <input type="hidden" name="return_to" value="coin:{{ coin.coin_id }}">
-      <label>Destination address<input name="destination" required placeholder="Solana address"></label>
-      <label>Amount ({{ coin.ticker }})<input type="number" name="amount" step="any" min="0" required placeholder="0.1"></label>
-      <button class="btn big" type="submit">Review send →</button>
+      <label>Destination address<input name="destination" required placeholder="Enter destination address"></label>
+      <p class="send-warning">⚠ Make sure the destination address is correct. Funds cannot be recovered if sent to the wrong address.</p>
+      <label>Amount ({{ coin.ticker }})<input type="number" name="amount" step="any" min="0" required placeholder="0.1" data-send-amount data-price-usd="{% if coin.price is not none %}{{ coin.price }}{% endif %}"></label>
+      <p class="send-usd-line muted small hidden" data-send-usd></p>
+      <p class="send-balance muted small" data-send-balance>Balance: {{ "%.4f"|format(coin.held) }} {{ coin.ticker }}</p>
+      <div class="send-slider" data-send-slider>
+        <div class="send-slider-track">
+          <span class="send-slider-label">Slide to send</span>
+          <span class="send-slider-handle" role="button" tabindex="0" aria-label="Slide to send"><span aria-hidden="true">→</span></span>
+        </div>
+      </div>
+      <button class="btn big send-popup-fallback-submit" type="submit">Review send →</button>
     </form>
     {% else %}
     <p class="muted small">Network: <strong>{{ network_label }}</strong> — this sends SOL. SolEntry sends SOL only for this coin.</p>
-    <p class="muted">Step 1 of 2 — enter the details. Nothing moves yet; the next screen asks you to confirm, then takes you back to this coin.</p>
-    <form method="post" action="{{ url_for('wallet_send') }}">
+    <form method="post" action="{{ url_for('wallet_send') }}" data-send-popup>
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="token" value="SOL">
       <input type="hidden" name="return_to" value="coin:{{ coin.coin_id }}">
-      <label>Destination address<input name="destination" required placeholder="Solana address"></label>
-      <label>Amount (SOL)<input type="number" name="amount" step="any" min="0" required placeholder="0.1"></label>
-      <button class="btn big" type="submit">Review send →</button>
+      <label>Destination address<input name="destination" required placeholder="Enter destination address"></label>
+      <p class="send-warning">⚠ Make sure the destination address is correct. Funds cannot be recovered if sent to the wrong address.</p>
+      <label>Amount (SOL)<input type="number" name="amount" step="any" min="0" required placeholder="0.1" data-send-amount data-price-usd="{% if coin.price is not none %}{{ coin.price }}{% endif %}"></label>
+      <p class="send-usd-line muted small hidden" data-send-usd></p>
+      <p class="send-balance muted small" data-send-balance>Balance: {{ "%.4f"|format(coin.held) }} SOL</p>
+      <div class="send-slider" data-send-slider>
+        <div class="send-slider-track">
+          <span class="send-slider-label">Slide to send</span>
+          <span class="send-slider-handle" role="button" tabindex="0" aria-label="Slide to send"><span aria-hidden="true">→</span></span>
+        </div>
+      </div>
+      <button class="btn big send-popup-fallback-submit" type="submit">Review send →</button>
     </form>
     {% endif %}
     {% else %}
     <p class="refusal"><strong>Can't send {{ coin.name }} from here.</strong> {{ send_refusal }}</p>
     {% endif %}
-    <p><button class="btn ghost big" type="button" data-overlay-close>← Back to coin</button></p>
   </div>
 </div>

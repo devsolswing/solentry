@@ -170,7 +170,9 @@ class TestHomeRedesignLayout(HomeMockupBase):
         self.assertIn('data-quick-trade-open', html)
         self.assertIn('data-trade="buy"', html)
         self.assertIn('data-trade="sell"', html)
-        self.assertIn('href="/wallet/send"', html)
+        # Send opens the send popup now (2026-12-08, owner), not
+        # the send page.
+        self.assertIn('data-overlay-open="home-send-overlay"', html)
         self.assertIn('data-overlay-open="home-receive-overlay"', html)
 
     def test_balance_card_has_pills_cad_and_chart(self):

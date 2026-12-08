@@ -5367,12 +5367,32 @@ def register_routes(app: Flask) -> None:
         resolved, _price, _source = _resolve_coin_price(coin_id)
         return resolved
 
+    def _send_failure_redirect(return_to: str, coin_id):
+        """Where a failed step-1 send lands (owner, 2026-12-08):
+        the page the popup sits on, so the flash shows behind the
+        popup — never the send page, which the Send popups
+        replaced. A post from the home popup (return_to=home) goes
+        back to the wallet page; a post from a coin popup
+        (return_to=coin:<id>) goes back to that coin's detail page;
+        anything else (the send page itself) keeps the old target."""
+        if return_to == "home":
+            return redirect(url_for("wallet"))
+        if coin_id and is_valid_address(coin_id):
+            return redirect(url_for("coin_detail", coin_id=coin_id))
+        return redirect(url_for("wallet_send"))
+
     @app.route("/wallet/send", methods=["GET", "POST"])
     @login_required
     def wallet_send():
         user = _current_user(app)
         if request.method == "POST":
             _csrf_check()
+            # Parsed up front: every validation below redirects a
+            # failure through _send_failure_redirect, which needs
+            # the origin (home popup: return_to=home; coin popup:
+            # return_to=coin:<id>) before any check can fail.
+            return_to = (request.form.get("return_to") or "").strip()
+            coin_id = _coin_return_to(return_to)
             destination = (request.form.get("destination") or "").strip()
             # "SOL" case-insensitively; a mint address is kept
             # exactly as pasted — base58 is case-sensitive, and
@@ -5385,19 +5405,19 @@ def register_routes(app: Flask) -> None:
             is_token = token != "SOL" and is_valid_address(token)
             if token != "SOL" and not is_token:
                 flash("Only SOL or a token mint address can be sent.")
-                return redirect(url_for("wallet_send"))
+                return _send_failure_redirect(return_to, coin_id)
             if not is_valid_address(destination):
                 flash("That destination address is not valid.")
-                return redirect(url_for("wallet_send"))
+                return _send_failure_redirect(return_to, coin_id)
             if token == "SOL":
                 try:
                     amount = float(amount_text or 0)
                 except ValueError:
                     flash("Amount must be a number.")
-                    return redirect(url_for("wallet_send"))
+                    return _send_failure_redirect(return_to, coin_id)
                 if amount <= 0:
                     flash("Amount must be more than 0.")
-                    return redirect(url_for("wallet_send"))
+                    return _send_failure_redirect(return_to, coin_id)
             # The coin detail page's Send posts here with
             # return_to=coin:<id>. A coin that is not a Solana asset
             # is refused here too — the template hides the form, but
@@ -5405,8 +5425,6 @@ def register_routes(app: Flask) -> None:
             # network. The refusal names the coin's network, and no
             # intent is created. (A return_to that names no real coin
             # falls through to the plain wallet send, as before.)
-            return_to = (request.form.get("return_to") or "").strip()
-            coin_id = _coin_return_to(return_to)
             if coin_id:
                 refusal = networks_mod.send_refusal(
                     coin_id, _cfg(app).network)
@@ -5417,10 +5435,7 @@ def register_routes(app: Flask) -> None:
                     # coin id) has no page any more, so the flash
                     # is shown on the wallet send page instead of
                     # being lost to a 404.
-                    if is_valid_address(coin_id):
-                        return redirect(url_for("coin_detail",
-                                                coin_id=coin_id))
-                    return redirect(url_for("wallet_send"))
+                    return _send_failure_redirect(return_to, coin_id)
             db = _db(app)
             # Anti-bot / wallet protection: at most 10 sends an hour
             # — a compromised session cannot drain a wallet in one
@@ -5430,7 +5445,7 @@ def register_routes(app: Flask) -> None:
                     MAX_SENDS_PER_USER, SEND_USER_WINDOW_SECONDS):
                 flash("Too many sends this hour. Please try again "
                       "later.")
-                return redirect(url_for("wallet_send"))
+                return _send_failure_redirect(return_to, coin_id)
             if is_token:
                 # Token send: the amount is validated against the
                 # wallet's REAL on-chain balance for this mint —
@@ -5441,21 +5456,21 @@ def register_routes(app: Flask) -> None:
                 wallet = _wallet(app, user["id"])
                 if not wallet:
                     flash("No app wallet yet.")
-                    return redirect(url_for("wallet_send"))
+                    return _send_failure_redirect(return_to, coin_id)
                 client = rpc_client_for_url(_cfg(app), _cfg(app).rpc_url)
                 try:
                     inspection = token_send_mod.inspect_token(
                         client, wallet["pubkey"], token, destination)
                 except token_send_mod.TokenSendRefusal as exc:
                     flash(str(exc))
-                    return redirect(url_for("wallet_send"))
+                    return _send_failure_redirect(return_to, coin_id)
                 try:
                     amount_base_units = \
                         token_send_mod.amount_to_base_units(
                             amount_text, inspection["decimals"])
                 except token_send_mod.TokenSendRefusal as exc:
                     flash(str(exc))
-                    return redirect(url_for("wallet_send"))
+                    return _send_failure_redirect(return_to, coin_id)
                 if amount_base_units > inspection["balance"]:
                     ticker = (_token_ticker(token, db=db,
                                            rpc_url=_cfg(app).rpc_url)
@@ -5463,7 +5478,7 @@ def register_routes(app: Flask) -> None:
                     flash("Amount is more than you hold of this token "
                           f"({token_send_mod.format_token_amount(inspection['balance'], inspection['decimals'])} "
                           f"{ticker}).")
-                    return redirect(url_for("wallet_send"))
+                    return _send_failure_redirect(return_to, coin_id)
                 cur = db.execute(
                     "INSERT INTO send_intents (user_id, destination, "
                     "amount_lamports, token, status, created_at, mint, "
@@ -5486,7 +5501,7 @@ def register_routes(app: Flask) -> None:
                     flash(f"Daily send limit is "
                           f"{_cfg(app).daily_send_limit_sol:g} SOL — this "
                           f"send would go over it.")
-                    return redirect(url_for("wallet_send"))
+                    return _send_failure_redirect(return_to, coin_id)
                 cur = db.execute(
                     "INSERT INTO send_intents (user_id, destination, "
                     "amount_lamports, token, status, created_at) "
