@@ -583,15 +583,19 @@ class TestWalletDetails(UiBase):
         # wallet, so there is no "Platform wallets" section any
         # more. Deposit and Send history moved to their own pages
         # 2026-11-30 by the owner's order (the wallet page lists
-        # only the option rows now) — the rows link to them, and
-        # no Deposit or Send history card sits on this page. The
+        # only the option rows now) — the Send history row links
+        # to its page, and the deposit row opens the Receive
+        # popup instead (2026-12-08, owner), so no Deposit or
+        # Send history card sits on this page. The
         # Pump.fun trading wallet ROW was removed 2026-11-29 by
         # the owner's order (a duplicate of Import): it is gone
         # from the list and its page is gone too.
         self._choose_mode("devnet")
         html = self._html("/wallet/details")
         self.assertIn("Wallet address for deposit", html)
-        self.assertIn('href="/wallet/deposit"', html)
+        self.assertIn(
+            'data-overlay-open="wallet-receive-overlay"', html)
+        self.assertNotIn('href="/wallet/deposit"', html)
         self.assertIn("Send history", html)
         self.assertIn('href="/wallet/send-history"', html)
         self.assertNotIn('id="deposit"', html)

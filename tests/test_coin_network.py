@@ -103,7 +103,7 @@ class CoinNetworkBase(unittest.TestCase):
     def _overlay(self, html, overlay_id):
         """The HTML inside one action overlay, for scoped assertions."""
         m = re.search(
-            r'id="%s".*?<div class="coin-popup">(.*?)</div>\s*</div>'
+            r'id="%s".*?<div class="coin-popup[^"]*">(.*?)</div>\s*</div>'
             % re.escape(overlay_id), html, re.S)
         self.assertIsNotNone(m, f"overlay {overlay_id} missing")
         return m.group(1)

@@ -286,10 +286,14 @@ class TestWalletIsHomepage(HomeBase):
         self.assertNotIn("Send history", wallet)
         details = self._html("/wallet/details")
         # Deposit and Send history moved to their own pages
-        # 2026-11-30 (owner order): the rows stay and link to
-        # them, the cards are gone from this page.
+        # 2026-11-30 (owner order): the rows stay — the
+        # send-history row links to its page, the deposit row
+        # opens the Receive popup instead (2026-12-08, owner) —
+        # and the cards are gone from this page.
         self.assertIn("Wallet address for deposit", details)
-        self.assertIn('href="/wallet/deposit"', details)
+        self.assertIn(
+            'data-overlay-open="wallet-receive-overlay"', details)
+        self.assertNotIn('href="/wallet/deposit"', details)
         self.assertIn("Send history", details)
         self.assertIn('href="/wallet/send-history"', details)
         self.assertNotIn('id="deposit"', details)

@@ -115,19 +115,22 @@
   </script>
 </div>
 
-<div class="overlay hidden" id="coin-receive-overlay" role="dialog" aria-label="Receive {{ coin.name }}">
-  <div class="coin-popup">
+<div class="overlay hidden" id="coin-receive-overlay" role="dialog" aria-label="Receive SOL">
+  <div class="coin-popup receive-popup">
     <p class="popup-head"><button class="popup-close" type="button" data-overlay-close aria-label="Close">✕</button></p>
-    <h2>{% if coin.image_url %}<img class="coin-img coin-overlay-img" src="{{ coin.image_url }}" alt="{{ coin.name }} logo" loading="lazy">{% endif %}Receive {{ coin.name }}</h2>
+    <h2>Receive SOL</h2>
     {% if coin_network.is_solana %}
-    <p class="muted small">Network: <strong>{{ network_label }}</strong></p>
-    <p class="muted small">Send {{ coin.ticker }} to this address — it lands in your app wallet ({{ mode_label }}). Only send on the Solana network — anything sent on another network will not arrive.</p>
+    {# Network in plain words (standing safety rule) — kept as
+       small muted text. The title is "Receive SOL" on every
+       popup now (owner, 2026-12-08), not the coin name. #}
+    <p class="muted small receive-network">Network: <strong>{{ network_label }}</strong></p>
+    <p class="muted small receive-network">Send {{ coin.ticker }} to this address — it lands in your app wallet ({{ mode_label }}). Only send on the Solana network — anything sent on another network will not arrive.</p>
     <p class="addr">{{ receive_address }}</p>
-    <p><button class="btn big" type="button" data-copy="{{ receive_address }}">Copy address</button></p>
+    <p><button class="receive-copy" type="button" data-copy="{{ receive_address }}">Copy address</button></p>
     {% else %}
     <p class="refusal"><strong>Can't receive {{ coin.name }} here.</strong> {{ send_refusal }}</p>
     {% endif %}
-    <p><button class="btn ghost big" type="button" data-overlay-close>← Back to coin</button></p>
+    <p class="home-subtitle">HOME of the $GATE</p>
   </div>
 </div>
 

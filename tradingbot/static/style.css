@@ -981,6 +981,28 @@ body.coin-detail-page .wrap { padding-bottom: 24px; }
 .coin-detail-info { margin: 16px 0 8px; padding-top: 12px; border-top: 1px solid #4a1f0d; }
 .coin-detail-info p { margin: 6px 0; }
 
+/* Receive popup (2026-12-08, owner): the "Receive SOL" window in
+   the approved preview — pure-black card with a gold glow at the
+   top-left, big centered white title, centered address box, flat
+   bright-yellow full-width Copy button, red "HOME of the $GATE"
+   motto at the bottom. Same overlay mechanism as every other
+   popup; only the card is restyled. Distinct .receive-popup
+   classes so this does not collide with the Send popup remake
+   (.send-popup). Placed before the Page 13 fit block so the fit
+   slice (read by the fit test) stays untouched. */
+.receive-popup { background: radial-gradient(160px 160px at top left, rgba(255, 190, 0, .35), rgba(255, 190, 0, 0) 70%), #000; border: 2px solid #ffb300; border-radius: 16px; padding: 20px 18px 24px; text-align: center; }
+.receive-popup h2 { font-size: 34px; font-weight: 800; color: #fff; text-align: center; margin: 14px 0 18px; }
+.receive-popup .popup-close { color: #fff; }
+.receive-popup .addr { text-align: center; border-radius: 14px; padding: 14px 12px; font-size: 14px; }
+.receive-popup .receive-copy { display: block; width: 100%; background: #ffd500; color: #000; border: none; border-radius: 14px; padding: 14px; font-size: 18px; font-weight: 800; cursor: pointer; }
+.receive-popup .receive-network { font-size: 13px; }
+.receive-popup .home-subtitle { margin-top: 18px; }
+/* Page 13 deposit row as a button: the row opens the Receive
+   popup instead of linking to /wallet/deposit. A <button> needs
+   the UA font reset and full width; the row's own padding, icon
+   and text sizes are untouched (Settings rows verbatim). */
+.wallet-page button.wallet-option-row { font: inherit; width: 100%; text-align: left; cursor: pointer; appearance: none; -webkit-appearance: none; }
+
 /* Page 13 fit one screen (2026-11-30, owner): the page never
    scrolls (fit-screen) and everything — balance window, P&L
    chart, all five rows, Deposit card, Send history card, gold

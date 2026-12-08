@@ -181,16 +181,19 @@
    on its buy form, and a plain rug warning near the Buy button.
    The coins page keeps the picker (manual_buy_only unset there). #}
 {% with manual_buy_only=True %}{% include "_quick_trade.html" %}{% endwith %}
-{# Receive window: your app wallet address + copy. Opens from the
-   Receive button on the home page; a separate window, not a page. #}
+{# Receive window (2026-12-08, owner): "Receive SOL" in the
+   approved preview — pure-black card, gold glow, big centered
+   title, centered address box, flat yellow Copy button, red
+   "HOME of the $GATE" motto at the bottom, X only (no Back
+   button). Same live receive_address as before, never
+   hardcoded; shown in both modes, as the popups always did. #}
 <div class="overlay hidden" id="home-receive-overlay" role="dialog" aria-label="Receive SOL">
-  <div class="coin-popup">
+  <div class="coin-popup receive-popup">
     <p class="popup-head"><button class="popup-close" type="button" data-overlay-close aria-label="Close">✕</button></p>
     <h2>Receive SOL</h2>
-    <p class="muted small">Send SOL to this address — it lands in your app wallet ({{ mode_label }}).</p>
     <p class="addr">{{ receive_address }}</p>
-    <p><button class="btn big" type="button" data-copy="{{ receive_address }}">Copy address</button></p>
-    <p><button class="btn ghost big" type="button" data-overlay-close>← Back to home</button></p>
+    <p><button class="receive-copy" type="button" data-copy="{{ receive_address }}">Copy address</button></p>
+    <p class="home-subtitle">HOME of the $GATE</p>
   </div>
 </div>
 {% endblock %}

@@ -84,11 +84,11 @@
     <p class="muted small">{% if pnl_24h_low is not none %}24h low {{ "%.4f"|format(pnl_24h_low) }} SOL · 24h high {{ "%.4f"|format(pnl_24h_high) }} SOL{% else %}No snapshots in the last 24 hours yet.{% endif %}</p>
   </div>
   <nav class="wallet-option-list" aria-label="Wallet options">
-    <a class="wallet-option-row" href="{{ url_for('wallet_deposit') }}">
+    <button class="wallet-option-row" type="button" data-overlay-open="wallet-receive-overlay">
       <span class="wallet-option-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2z"/><path d="M2 10h20"/></svg></span>
       <span class="wallet-option-text"><b>Wallet address for deposit</b><small>Copy or share your SOL address</small></span>
       <span class="wallet-option-chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span>
-    </a>
+    </button>
     <a class="wallet-option-row" href="{{ url_for('wallet_reclaim') }}">
       <span class="wallet-option-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></span>
       <span class="wallet-option-text"><b>Reclaim rent</b><small>Recover rent from closed token accounts</small></span>
@@ -125,7 +125,23 @@
      already has a home at /support, reachable from the Settings
      row. The page now ends at the six rows, Burn Token last
      (added 2026-12-01 by the owner's order — a standalone
-     option, completely separate from Reclaim rent). #}
+     option, completely separate from Reclaim rent). The deposit
+     page itself stays (unlinked): the "Wallet address for
+     deposit" row above opens the Receive popup instead
+     (2026-12-08, owner). #}
+  {# Receive window on this page (2026-12-08, owner): the same
+     "Receive SOL" popup as home and the coin page — the row
+     above opens it via data-overlay-open. receive_address comes
+     from _dashboard_data, the same live value as everywhere. #}
+  <div class="overlay hidden" id="wallet-receive-overlay" role="dialog" aria-label="Receive SOL">
+    <div class="coin-popup receive-popup">
+      <p class="popup-head"><button class="popup-close" type="button" data-overlay-close aria-label="Close">✕</button></p>
+      <h2>Receive SOL</h2>
+      <p class="addr">{{ receive_address }}</p>
+      <p><button class="receive-copy" type="button" data-copy="{{ receive_address }}">Copy address</button></p>
+      <p class="home-subtitle">HOME of the $GATE</p>
+    </div>
+  </div>
   {% endif %}
 </div>
 {% endblock %}

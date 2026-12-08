@@ -130,10 +130,11 @@ class TestPage13Concept(Page13Base):
     def test_all_five_rows_present_with_real_links(self):
         # Five rows since 2026-11-30 (owner order, "list only the
         # options"): the Deposit card, Send history card and gold
-        # Support button are gone from this page — the cards live
-        # on as their own pages, so the rows link to them now
-        # (/wallet/deposit, /wallet/send-history) instead of the
-        # old #deposit / #send-history anchors.
+        # Support button are gone from this page — the Send history
+        # card lives on as its own page, so its row links to it
+        # (/wallet/send-history) instead of the old #send-history
+        # anchor. The deposit row opens the Receive popup now
+        # (2026-12-08, owner) instead of linking to /wallet/deposit.
         self._real_mode()
         html = self._html("/wallet/details")
         for row in self.ROWS:
@@ -144,13 +145,18 @@ class TestPage13Concept(Page13Base):
         self.assertNotIn('href="/wallet/import"', html)
         self.assertNotIn('href="/wallet/all"', html)
         self.assertNotIn('href="/wallet/pumpfun"', html)
-        self.assertIn('href="/wallet/deposit"', html)
+        self.assertIn(
+            'data-overlay-open="wallet-receive-overlay"', html)
+        self.assertNotIn('href="/wallet/deposit"', html)
         self.assertIn('href="/wallet/reclaim"', html)
         self.assertIn('href="/settings#wallet-backup"', html)
         self.assertIn('href="/wallet/send-history"', html)
         self.assertNotIn('id="deposit"', html)
         self.assertNotIn('id="send-history"', html)
-        self.assertNotIn("Copy address", html)
+        # The copy button lives only inside the hidden Receive
+        # popup — the deposit card itself is gone from this page.
+        self.assertEqual(html.count("Copy address"), 1)
+        self.assertIn('id="wallet-receive-overlay"', html)
         # Header deleted 2026-11-30 (owner order): no big fox
         # block, no motto anywhere on the page. The small fox
         # beside the SOL balance is the only logo left in the
@@ -184,12 +190,12 @@ class TestPage13Concept(Page13Base):
         # only the options... nothing below it"): the Deposit
         # card, the Send history card, and the gold Support
         # button at the very bottom are all gone from this page.
-        # The cards live on as their own pages (/wallet/deposit,
-        # /wallet/send-history) — the rows link to them. Support
+        # The Send history card lives on as its own page
+        # (/wallet/send-history) — its row links to it. Support
         # needs no new page: it already has a home at /support,
-        # reachable from the Settings row. The page ends at the
-        # five rows, Send history last: only the closing </div>
-        # of the page wrapper follows the option list.
+        # reachable from the Settings row. The only thing after
+        # the list is the hidden Receive popup (2026-12-08,
+        # owner): no visible content below the rows.
         self._real_mode()
         html = self._html("/wallet/details")
         self.assertNotIn("Support — Get help from the SolEntry team",
@@ -199,8 +205,9 @@ class TestPage13Concept(Page13Base):
         self.assertNotIn('id="send-history"', html)
         start = html.index('<nav class="wallet-option-list"')
         end = html.index("</nav>", start) + len("</nav>")
-        self.assertTrue(html[end:].lstrip().startswith("</div>"),
-                        html[end:end + 80])
+        rest = html[end:]
+        self.assertIn('id="wallet-receive-overlay"', rest)
+        self.assertNotIn("wallet-support-btn", rest)
 
     def test_every_row_link_resolves(self):
         self._real_mode()
@@ -776,10 +783,13 @@ class TestPage13FitOneScreen(Page13Base):
         self.assertIn(self.wallet_pubkey, html)
         self.assertIn("Copy address", html)
         self.assertIn("Network: ", html)
-        # The wallet page itself no longer carries the card.
+        # The wallet page itself no longer carries the card — the
+        # copy button lives only inside the hidden Receive popup
+        # (2026-12-08, owner).
         details = self._html("/wallet/details")
         self.assertNotIn('id="deposit"', details)
-        self.assertNotIn("Copy address", details)
+        self.assertEqual(details.count("Copy address"), 1)
+        self.assertIn('id="wallet-receive-overlay"', details)
 
     def test_pnl_figure_is_one_line(self):
         # The figure is the live balance (FakeRpc: 10.0000 SOL)
@@ -811,8 +821,10 @@ class TestPage13NewPages(Page13Base):
     """Deposit + Send history as their own pages (2026-11-30,
     owner): the wallet page lists only the option rows now, and
     the two cards that used to sit below them live at
-    /wallet/deposit and /wallet/send-history, linked from their
-    rows. Same content as the cards showed — address + Copy
+    /wallet/deposit and /wallet/send-history. The Send history
+    row links to its page; the deposit row opens the Receive
+    popup instead (2026-12-08, owner) — the deposit page stays,
+    unlinked. Same content as the cards showed — address + Copy
     button + Network line, and the send list / "No sends yet."
     Paper mode never shows the real address or the real sends:
     both pages show the paper notice instead. /wallet/send
@@ -875,7 +887,11 @@ class TestPage13NewPages(Page13Base):
     def test_rows_link_to_new_pages_and_both_resolve(self):
         self._real_mode()
         html = self._html("/wallet/details")
-        self.assertIn('href="/wallet/deposit"', html)
+        # The deposit row opens the Receive popup now
+        # (2026-12-08, owner); the send-history row still links.
+        self.assertIn(
+            'data-overlay-open="wallet-receive-overlay"', html)
+        self.assertNotIn('href="/wallet/deposit"', html)
         self.assertIn('href="/wallet/send-history"', html)
         self.assertEqual(
             self.client.get("/wallet/deposit").status_code, 200)

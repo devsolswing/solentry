@@ -299,7 +299,12 @@ class TestModeSeparation(SplitBase):
         self.assertNotIn("Send history", wallet)
         details = self._html("/wallet/details")
         self.assertIn("Wallet address for deposit", details)
-        self.assertIn('href="/wallet/deposit"', details)
+        # The deposit row opens the Receive popup now (2026-12-08,
+        # owner) instead of linking to /wallet/deposit; the
+        # deposit page itself stays, unlinked.
+        self.assertIn(
+            'data-overlay-open="wallet-receive-overlay"', details)
+        self.assertNotIn('href="/wallet/deposit"', details)
         self.assertIn("Send history", details)
         self.assertIn('href="/wallet/send-history"', details)
         # One wallet for the whole app: the pump.fun trading
@@ -352,10 +357,14 @@ class TestSingleWallet(SplitBase):
         html = self._html("/wallet/details")
         # The "Pump.fun trading wallet" row was removed 2026-11-29
         # by the owner's order (a duplicate of Import) — the one
-        # wallet now shows as the deposit address on its own
-        # page, linked from the "Wallet address for deposit" row.
+        # wallet now shows as the deposit address in the Receive
+        # popup, opened from the "Wallet address for deposit" row
+        # (2026-12-08, owner); the /wallet/deposit page stays,
+        # unlinked, and still shows it too.
         self.assertNotIn("Pump.fun trading wallet", html)
-        self.assertIn('href="/wallet/deposit"', html)
+        self.assertIn(
+            'data-overlay-open="wallet-receive-overlay"', html)
+        self.assertNotIn('href="/wallet/deposit"', html)
         deposit = self._html("/wallet/deposit")
         self.assertIn(self.wallet_pubkey, deposit)
         self.assertNotIn("Platform wallets", html)
