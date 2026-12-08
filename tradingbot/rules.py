@@ -182,7 +182,21 @@ TRENCHES_RULES = {
                     {"pct_of_position": 90, "profit_pct": 10}],
     "trailing_stop_pct": 7.0,
     "rug_sell": dict(RUG_SELL_DEFAULT),
-    "buy_filter": dict(BUY_FILTER_DEFAULT),
+    # Floor change 2026-12-08 (James: "lower it to $300"): the
+    # 5-minute volume floor is $300 (was $1,000 via the shared
+    # default) — more coins qualify. All six keys are stated:
+    # validate_ruleset() fills any MISSING key from
+    # BUY_FILTER_DEFAULT, so omitting min_volume_5m_usd would
+    # silently reintroduce the $1,000 floor.
+    "buy_filter": {"min_volume_5m_usd": 300.0,
+                   "require_buy_dominance": True,
+                   "min_signal_pct": 5.0,
+                   "min_market_cap_usd": 0.0,
+                   "max_market_cap_usd": 0.0,
+                   # Turnover gate, 0.0 = off (Middy sets 0.01,
+                   # 2026-11-26). The key is in every preset's
+                   # filter so a preset validates to itself.
+                   "min_turnover_ratio": 0.0},
     "max_new_positions_per_scan": 1,
 }
 

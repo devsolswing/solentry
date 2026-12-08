@@ -19,6 +19,7 @@ from helpers import csrf, login, make_client, signup
 from tradingbot.assistant import parse_message
 from tradingbot.rules import (TRENCHES_CATEGORY, load_rules, summarize_rules,
                               trenches_ruleset, validate_ruleset)
+from tradingbot.scanner import BUY_FILTER_DEFAULT
 from tradingbot import silent_loop
 from tradingbot.silent_loop import run_once
 
@@ -213,8 +214,14 @@ class TestRulesParser(unittest.TestCase):
         # — a command that does not ask for a rug rule does not
         # invent one. (The preset itself carries the rug rule on by
         # default; see test_trenches_preset_carries_rug_sell.)
+        # Same for the volume floor: the spec text predates the
+        # $300 floor change (2026-12-08) and does not mention
+        # volume, so parsing it yields the shared $1,000 default
+        # — a command that does not ask for a volume floor does
+        # not invent one. (The preset itself carries $300.)
         expected = trenches_ruleset()
         expected["rug_sell"] = None
+        expected["buy_filter"] = dict(BUY_FILTER_DEFAULT)
         self.assertEqual(cleaned, expected)
         self.assertIsNone(cleaned["rug_sell"])
         self.assertIn("3.4%", summarize_rules(cleaned))

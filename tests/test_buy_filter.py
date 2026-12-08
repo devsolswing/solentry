@@ -248,11 +248,19 @@ class TestBuyFilterUnit(unittest.TestCase):
 
 class TestBuyFilterValidation(unittest.TestCase):
     def test_presets_carry_filter_defaults(self):
-        # Trenches keeps the shared $1,000 floor; Scanner/Clyde
-        # carry the tightened $5,000 floor (tuning build 2026-11-15).
+        # Trenches carries its own $300 floor (lowered from the
+        # shared $1,000 on 2026-12-08); Scanner/Clyde carry the
+        # tightened $5,000 floor (tuning build 2026-11-15).
         cleaned, err = validate_ruleset(trenches_ruleset())
         self.assertIsNone(err)
-        self.assertEqual(cleaned["buy_filter"], BUY_FILTER_DEFAULT)
+        self.assertEqual(cleaned["buy_filter"], {
+            "min_volume_5m_usd": 300.0,
+            "require_buy_dominance": True,
+            "min_signal_pct": 5.0,
+            "min_market_cap_usd": 0.0,
+            "max_market_cap_usd": 0.0,
+            "min_turnover_ratio": 0.0,
+        })
         for rules in (scanner_ruleset(), clyde_ruleset()):
             cleaned, err = validate_ruleset(rules)
             self.assertIsNone(err)
@@ -309,7 +317,7 @@ class TestBuyFilterValidation(unittest.TestCase):
     def test_summarize_includes_filter_line(self):
         text = summarize_rules(trenches_ruleset())
         self.assertIn("Buy filter", text)
-        self.assertIn("$1,000", text)
+        self.assertIn("$300", text)
         self.assertIn("buys outnumbering sells", text)
         self.assertIn("5.0%", text)
 
@@ -411,7 +419,10 @@ class TestBuyFilterRoutes(unittest.TestCase):
         self.assertIn("Reply \"yes\"", data["reply"])
         rules, err = load_rules(self._bot())
         self.assertIsNone(err)
-        self.assertEqual(rules["buy_filter"], BUY_FILTER_DEFAULT)
+        # Proposal not yet applied: the bot still follows the
+        # Trenches preset's own $300 floor.
+        self.assertEqual(rules["buy_filter"],
+                         trenches_ruleset()["buy_filter"])
         data = self._ask("yes")
         self.assertIn("now follows", data["reply"])
         rules, _err = load_rules(self._bot())
