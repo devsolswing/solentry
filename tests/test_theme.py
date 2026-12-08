@@ -206,12 +206,16 @@ class TestChange24h(ThemeBase):
         self.assertNotIn("%</span>", html.split("coin-change")[1]
                          .split("coin-pnl")[0])
 
-    def test_popup_shows_no_24h_change_for_mint(self):
+    def test_detail_shows_no_24h_change_for_mint(self):
         self._set_prices()
-        html = self._html(f"/coins/{MINT}")
+        html = self._html(f"/coins/{MINT}/detail")
         self.assertIn("24h", html)
-        self.assertIn("24h change unavailable", html)
-        # No guessed percentage anywhere in the popup.
+        # One tick cannot make a %: the detail page shows "—",
+        # never a guessed percentage.
+        self.assertIn(
+            'data-live-change-24h="%s"><span class="muted">—'
+            "</span>" % MINT, html)
+        # No guessed percentage anywhere on the page.
         self.assertNotIn("+5.2%", html)
 
 
@@ -242,15 +246,19 @@ class TestPortfolioHeader(ThemeBase):
 
 
 class TestTradeTicket(ThemeBase):
-    def test_popup_has_ticket_switch_over_same_forms(self):
+    def test_detail_has_buy_sell_overlays_over_same_forms(self):
+        # The popup's buy/sell ticket switch is gone with the
+        # popup: the detail page carries the same Buy / Sell /
+        # Send / Receive as separate overlays over the same
+        # forms, with a way back to the coin.
         self._set_prices()
-        html = self._html(f"/coins/{MINT}")
-        self.assertIn("trade-ticket", html)
-        self.assertIn('id="ticket-buy"', html)
-        self.assertIn('id="ticket-sell"', html)
+        html = self._html(f"/coins/{MINT}/detail")
+        self.assertIn('id="coin-buy-overlay"', html)
+        self.assertIn('id="coin-sell-overlay"', html)
         self.assertIn(f'action="/coins/{MINT}/buy"', html)
         self.assertIn(f'action="/coins/{MINT}/sell"', html)
-        for word in ("Buy", "Sell", "Send", "Receive", "Back to coins"):
+        for word in ("Buy", "Sell", "Send", "Receive",
+                     "Back to coin"):
             self.assertIn(word, html)
 
     def test_paper_buy_still_works_from_ticket(self):

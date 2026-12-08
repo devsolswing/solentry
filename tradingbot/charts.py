@@ -2,14 +2,19 @@
 
 The coin detail page needs three things:
   * a market chart over a chosen range (24hr / 1day / 1w / 1m / 1y /
-    all-time) — built ONLY from the live feed's recorded ticks for
-    the mint (see LiveFeed.history). The feed keeps roughly the last
-    2,000 ticks per coin — a few hours at the 5-second mint poll —
-    so a fresh deploy or a coin nobody has watched yet has too
-    little history and the page says the chart is still building
-    instead of drawing a made-up chart. Longer ranges show the
-    history the feed has; that is the honest limit of a live-only
-    chart.
+    all-time) — real GeckoTerminal OHLCV history for the coin's own
+    pool first, so a fresh coin shows its market from the start
+    instead of "still building", extended live by the feed's
+    recorded ticks past the last history candle. The feed keeps
+    roughly the last 2,000 ticks per coin — a few hours at the
+    5-second mint poll — so on its own a fresh deploy or a coin
+    nobody has watched yet has too little history. Longer ranges
+    show the history GeckoTerminal holds; that is the honest limit
+    of a history-backed chart. GeckoTerminal is chart HISTORY
+    display only — never a trading price: trades price from the
+    feed / chain read alone, exactly like the Trenches sparklines
+    already use it. Any GeckoTerminal failure falls back to the
+    feed's ticks alone, never a made-up chart.
   * the 24-hour high and low — computed from the same chart series,
     so the numbers always match the chart;
   * buyers vs sellers % — DexScreener buy/sell transaction counts
@@ -329,25 +334,76 @@ def search_coins(query: str, http_get=None, feed=None,
 
 
 def mint_candles_from_feed(coin_id: str, interval_seconds: int,
-                           feed=None) -> list:
-    """Candles for a pump.fun mint, built ONLY from the live feed's
-    recorded ticks (see LiveFeed.history). The feed keeps roughly
-    the last 2,000 ticks per coin — a few hours at the 5-second mint
-    poll — so a fresh deploy or a coin nobody has watched yet has
-    too little history to form candles and this returns []. That is
-    honest: the page says the candles are still building instead of
-    drawing a made-up chart."""
+                           feed=None, http_get=None, days=None) -> list:
+    """Candles for a pump.fun mint: real GeckoTerminal OHLCV
+    history for the coin's own pool first — so a fresh coin shows
+    real candles from the start instead of "still building" —
+    extended live by candles built from the feed's recorded ticks
+    past the last history candle. The history candles are the
+    OHLCV rows themselves, one row per requested interval, so the
+    "N minutes each" label stays honest; the tail is bucketed from
+    feed ticks at the same interval. `days` (when given) bounds
+    the history to the selected range — a quiet coin's last 1,000
+    one-minute candles can span days, and the 24h range must not
+    show them. GeckoTerminal is chart HISTORY display only —
+    never a trading price. Any GeckoTerminal failure falls back
+    to the feed's ticks alone; a mint with neither returns [].
+    That is honest: the page says the candles are still building
+    instead of drawing a made-up chart."""
     from .candles import build_candles
 
-    if feed is None:
-        return []
+    timeframe, aggregate, limit = _gt_spec_for_interval(
+        interval_seconds)
+    candles = []
     try:
-        ticks = feed.history(coin_id)
+        candles = [{"ts": row["ts"], "open": row["open"],
+                    "high": row["high"], "low": row["low"],
+                    "close": row["close"]}
+                   for row in geckoterminal_ohlcv(
+                       coin_id, timeframe, aggregate, limit,
+                       http_get=http_get)]
     except Exception:
-        return []
-    points = [{"ts": int(ts * 1000), "price": price}
-              for ts, price in ticks]
-    return build_candles(points, interval_seconds)
+        candles = []
+    last_history_ts = max((c["ts"] for c in candles), default=None)
+    tail_points = []
+    if feed is not None:
+        try:
+            ticks = feed.history(coin_id)
+        except Exception:
+            ticks = []
+        for ts, price in (ticks or []):
+            try:
+                ts_ms = int(float(ts) * 1000)
+                price = float(price)
+            except (TypeError, ValueError):
+                continue
+            if last_history_ts is not None \
+                    and ts_ms <= last_history_ts:
+                continue
+            tail_points.append({"ts": ts_ms, "price": price})
+    tail = build_candles(tail_points, interval_seconds) \
+        if tail_points else []
+    # The tail's first bucket can land on the last history
+    # candle's own bucket (a feed tick inside that candle's
+    # window): drop it — the history candle already holds that
+    # bucket, and two candles at one timestamp would draw twice.
+    if candles:
+        tail = [c for c in tail if c["ts"] > candles[-1]["ts"]]
+    candles = candles + tail
+    if days is not None and candles:
+        # The window anchors at the NEWEST candle overall — the
+        # live tail when there is one. A coin whose last trade
+        # was days ago has no 24h history, even though its older
+        # candles are real: they belong to the longer ranges.
+        try:
+            window_ms = int(float(days) * 86400 * 1000)
+        except (TypeError, ValueError):
+            window_ms = None
+        if window_ms is not None:
+            newest = candles[-1]["ts"]
+            candles = [c for c in candles
+                       if c["ts"] >= newest - window_ms]
+    return candles
 
 
 def fetch_market_chart(coin_id: str, days, feed=None,
@@ -355,42 +411,61 @@ def fetch_market_chart(coin_id: str, days, feed=None,
     """Market chart for a pump.fun mint: {"points", "error"}.
 
     `points` is [{"ts": ms_since_epoch, "price": float}] oldest
-    first, built ONLY from the live feed's recorded ticks — the same
-    ticks the candles are built from, so the line and the candles
-    can never disagree. `days` bounds the window (points older than
-    it are dropped); the feed only holds a few hours of history, so
-    longer ranges show what the feed has. A mint with no recorded
-    ticks returns no points and an error string, and the page says
-    "No data yet" instead of inventing a chart. A symbol (not a
-    mint address) is not a coin in this app any more and returns
-    the same empty result.
+    first: real GeckoTerminal OHLCV history for the coin's own
+    pool first — so a fresh coin shows its market from the start
+    instead of "still building" — extended live by the feed's
+    recorded ticks past the last history candle. The two series
+    agree because they are the same pool's market; the feed tail
+    is the most current price the app has. `days` bounds the
+    window (points older than it are dropped). GeckoTerminal is
+    chart HISTORY display only — never a trading price (trades
+    price from the feed / chain read alone). Any GeckoTerminal
+    failure falls back to the feed's ticks alone. A mint with no
+    recorded ticks and no history returns no points and an error
+    string, and the page says "No data yet" instead of inventing
+    a chart. A symbol (not a mint address) is not a coin in this
+    app any more and returns the same empty result.
     """
     if not is_valid_address(coin_id or ""):
         return {"points": [],
                 "error": "no chart history for this token"}
-    if feed is None:
-        return {"points": [], "error": "live feed unavailable"}
-    try:
-        ticks = feed.history(coin_id) or []
-    except Exception:
-        return {"points": [], "error": "live feed unavailable"}
-    points = []
     try:
         window = float(days) * 86400.0 if days != "max" else None
     except (TypeError, ValueError):
         window = None
-    newest = max((ts for ts, _ in ticks), default=None)
-    for ts, price in ticks:
+    points = []
+    try:
+        timeframe, aggregate, limit = _gt_spec_for_days(days)
+        for row in geckoterminal_ohlcv(
+                coin_id, timeframe, aggregate, limit,
+                http_get=http_get):
+            points.append({"ts": row["ts"], "price": row["close"]})
+    except Exception:
+        points = []
+    last_history_ts = max((p["ts"] for p in points), default=None)
+    if feed is not None:
         try:
-            ts = float(ts)
-            price = float(price)
-        except (TypeError, ValueError):
-            continue
-        if window is not None and newest is not None \
-                and ts < newest - window:
-            continue
-        points.append({"ts": int(ts * 1000), "price": price})
+            ticks = feed.history(coin_id) or []
+        except Exception:
+            ticks = []
+        for ts, price in ticks:
+            try:
+                ts = float(ts)
+                price = float(price)
+            except (TypeError, ValueError):
+                continue
+            if last_history_ts is not None \
+                    and int(ts * 1000) <= last_history_ts:
+                continue
+            points.append({"ts": int(ts * 1000), "price": price})
+    points.sort(key=lambda p: p["ts"])
+    if window is not None and points:
+        newest = max(p["ts"] for p in points)
+        points = [p for p in points
+                  if p["ts"] >= newest - int(window * 1000)]
     if not points:
+        if feed is None:
+            return {"points": [], "error": "live feed unavailable"}
         return {"points": [],
                 "error": "chart still building — no live ticks yet"}
     return {"points": points, "error": None}
@@ -571,6 +646,7 @@ _GT_POOL_TTL_SECONDS = 3600
 _GT_OHLCV_TTL_SECONDS = 120
 _gt_pool_cache: dict = {}
 _gt_ohlcv_cache: dict = {}
+_gt_history_cache: dict = {}
 
 
 def _gt_pick_pool(pools: list) -> str | None:
@@ -658,3 +734,94 @@ def geckoterminal_closes_1h(mint: str, http_get=None) -> list:
         closes = []
     _gt_ohlcv_cache[mint] = {"at": now, "closes": list(closes)}
     return closes
+
+
+def _gt_spec_for_days(days):
+    """(timeframe, aggregate, limit) covering `days` of history
+    for the market-chart points: 5-minute closes for a day,
+    15-minute for a week, hourly for a month, daily beyond.
+    "max" takes the longest daily window the API returns."""
+    if days == "max":
+        return ("day", 1, 1000)
+    try:
+        d = float(days)
+    except (TypeError, ValueError):
+        d = 1.0
+    if d <= 1:
+        return ("minute", 5, 288)
+    if d <= 7:
+        return ("minute", 15, 672)
+    if d <= 30:
+        return ("hour", 1, 720)
+    if d <= 365:
+        return ("day", 1, 365)
+    return ("day", 1, 1000)
+
+
+def _gt_spec_for_interval(interval_seconds):
+    """(timeframe, aggregate, limit) whose candles ARE the
+    requested interval, so the detail chart's "N minutes each"
+    label stays honest: 1-minute candles for the 24h range,
+    15-minute for a week, hourly for a month, daily beyond."""
+    try:
+        iv = int(interval_seconds)
+    except (TypeError, ValueError):
+        iv = 60
+    if iv <= 60:
+        return ("minute", 1, 1000)
+    if iv <= 900:
+        return ("minute", 15, 672)
+    if iv <= 3600:
+        return ("hour", 1, 720)
+    return ("day", 1, 1000)
+
+
+def geckoterminal_ohlcv(mint: str, timeframe: str, aggregate: int,
+                        limit: int, http_get=None) -> list:
+    """OHLCV candles for a mint's best pool, oldest first:
+    [{"ts": ms_since_epoch, "open", "high", "low", "close"}].
+    `timeframe` is "minute" / "hour" / "day", `aggregate` is the
+    number of timeframe units per candle, `limit` the most rows
+    returned. GeckoTerminal lists newest first and only returns
+    candles with trades — a quiet coin has gaps, and every row is
+    a real traded candle, never a filled-in one. Any failure
+    returns [] — the caller falls back to the feed's recorded
+    ticks. Cached 120s per (mint, timeframe, aggregate, limit).
+    Chart HISTORY display only — never a trading price."""
+    mint = (mint or "").strip()
+    if not is_valid_address(mint):
+        return []
+    now = time.time()
+    key = (mint, timeframe, int(aggregate), int(limit))
+    cached = _gt_history_cache.get(key)
+    if cached and now - cached["at"] < _GT_OHLCV_TTL_SECONDS:
+        return [dict(r) for r in cached["rows"]]
+    http_get = http_get or _default_get
+    rows = []
+    try:
+        pool = geckoterminal_pool_for_mint(mint, http_get=http_get)
+        if pool:
+            data = http_get(
+                GECKOTERMINAL_BASE + "/networks/solana/pools/"
+                + pool + "/ohlcv/" + timeframe
+                + "?aggregate=" + str(int(aggregate))
+                + "&limit=" + str(int(limit)))
+            raw = (((data or {}).get("data") or {})
+                   .get("attributes", {}).get("ohlcv_list") or [])
+            for row in raw:
+                try:
+                    ts = int(float(row[0]) * 1000)
+                    o, h, l, c = (float(row[1]), float(row[2]),
+                                  float(row[3]), float(row[4]))
+                except (TypeError, ValueError, IndexError):
+                    continue
+                if c <= 0 or o <= 0 or h <= 0 or l <= 0:
+                    continue
+                rows.append({"ts": ts, "open": o, "high": h,
+                             "low": l, "close": c})
+            rows.sort(key=lambda r: r["ts"])
+    except Exception:
+        rows = []
+    _gt_history_cache[key] = {"at": now,
+                              "rows": [dict(r) for r in rows]}
+    return rows

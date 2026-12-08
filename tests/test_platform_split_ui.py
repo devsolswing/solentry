@@ -442,31 +442,31 @@ class TestSingleWallet(SplitBase):
         self.assertEqual(bot["platform"], "pump.fun")
 
 
-class TestCoinPopup(SplitBase):
-    def test_popup_renders_actions(self):
-        html = self._html(f"/coins/{GRAD_MINT}")
+class TestCoinDetail(SplitBase):
+    def test_detail_renders_actions(self):
+        html = self._html(f"/coins/{GRAD_MINT}/detail")
         self.assertIn("Buy", html)
         self.assertIn("Sell", html)
         self.assertIn("Send", html)
         self.assertIn("Receive", html)
-        self.assertIn("Back to coins", html)
+        self.assertIn("Back to coin", html)
         # An unnamed mint shows "Unknown coin" — never its
         # address as a name.
         self.assertIn("Unknown coin", html)
 
-    def test_popup_shows_real_name_and_ticker(self):
+    def test_detail_shows_real_name_and_ticker(self):
         with mock.patch.object(
                 routes, "ensure_coin_meta",
                 return_value={"name": "Test Coin", "symbol": "TEST",
                               "image_url": None}):
-            html = self._html(f"/coins/{GRAD_MINT}")
+            html = self._html(f"/coins/{GRAD_MINT}/detail")
         self.assertIn("Test Coin", html)
         self.assertIn("(TEST)", html)
 
-    def test_popup_unknown_coin_404(self):
+    def test_old_coin_url_unknown_coin_404(self):
         self.assertEqual(self.client.get("/coins/NOPE").status_code, 404)
 
-    def test_popup_symbol_coins_404(self):
+    def test_old_coin_url_symbol_coins_404(self):
         # SOL is the unit of account, never a listed coin; majors
         # are gone entirely.
         for coin in ("SOL", "BTC", "ETH", "ZEC", "USDC"):

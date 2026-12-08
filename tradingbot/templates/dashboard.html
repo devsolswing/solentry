@@ -37,7 +37,7 @@
   {% endfor %}
   <p class="muted small" data-trenches-empty{% if trenches_rows %} hidden{% endif %}>{% if trenches_error %}Trenches unavailable right now — the feed did not answer.{% else %}No trenches tokens right now.{% endif %}</p>
 </div>
-<p class="muted small">Fresh pump.fun / PumpSwap tokens. Tap one for the same Buy / Sell / Sell all popup as any other coin.</p>
+<p class="muted small">Fresh pump.fun / PumpSwap tokens. Tap one for its chart, 24h high/low, buyers &amp; sellers, and Buy / Sell / Sell all.</p>
 
 <div class="card">
   <h2>💬 Assistant</h2>
@@ -57,48 +57,6 @@
 </div>
 
 {% include "_quick_trade.html" %}
-
-{% if popup_coin %}
-{# Coin popup: Buy / Sell / Sell all (in SOL) + Send / Receive for one
-   coin — the same ticket as the coin detail page. Trenches rows open
-   this popup. #}
-<div class="overlay" role="dialog" aria-label="{{ popup_coin.name }}">
-  <div class="coin-popup">
-    <p class="popup-head"><a class="popup-close" href="{{ url_for('dashboard') }}" aria-label="Close">✕</a></p>
-    <h2>{% if popup_coin.image_url %}<img class="coin-img coin-title-img" src="{{ popup_coin.image_url }}" alt="{{ popup_coin.name }} logo" loading="lazy">{% endif %}{{ popup_coin.name }} <span class="muted">({{ popup_coin.ticker }})</span></h2>
-    <p class="muted small">{{ mode_label }}</p>
-    <p class="big-num">{% if popup_coin.price is not none %}${{ popup_coin.price|usd_price }}{% else %}no data{% endif %}</p>
-    <p class="muted small">{% if popup_coin.change_24h is not none %}24h <span class="{{ 'up' if popup_coin.change_24h >= 0 else 'down' }}">{% if popup_coin.change_24h >= 0 %}+{% endif %}{{ "%.1f"|format(popup_coin.change_24h) }}%</span>{% else %}24h change unavailable{% endif %}</p>
-    <p>{% if popup_coin.held > 0 %}You hold <strong>{{ "%.4f"|format(popup_coin.held) }}</strong>{% if popup_coin.avg_price is not none %} at avg ${{ popup_coin.avg_price|usd_price }}{% endif %}{% if popup_coin.pnl is not none %} · P&amp;L <strong>{% if popup_coin.pnl >= 0 %}+{% endif %}${{ "%.2f"|format(popup_coin.pnl) }}</strong>{% endif %}{% else %}You hold none of this coin in {{ mode_label }}.{% endif %}</p>
-
-    <div class="popup-actions">
-      {% set trade_coin = popup_coin %}
-      {% include "_trade_ticket.html" %}
-
-      <h3>Send</h3>
-      {% if popup_coin.coin_id == 'SOL' %}
-      <form method="post" action="{{ url_for('wallet_send') }}">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <input type="hidden" name="token" value="SOL">
-        <input type="hidden" name="return_to" value="coins">
-        <label>Destination address<input name="destination" required placeholder="Solana address"></label>
-        <label>Amount (SOL)<input type="number" name="amount" step="any" min="0" placeholder="0.1" required></label>
-        <button class="btn big" type="submit">Review send →</button>
-      </form>
-      <p class="muted small">You always confirm on the next screen before anything moves, then you come back to the coins screen.</p>
-      {% else %}
-      <p class="muted">Sends are SOL only in this version — this coin can't be sent from the popup yet.</p>
-      {% endif %}
-
-      <h3>Receive</h3>
-      <p class="muted small">Send {{ popup_coin.ticker }} to your app wallet (real, {{ network }}) at this address:</p>
-      <p class="addr">{{ receive_address }}</p>
-      <button class="btn" data-copy="{{ receive_address }}">Copy address</button>
-    </div>
-    <p><a class="btn ghost big" href="{{ url_for('dashboard') }}">← Back to coins</a></p>
-  </div>
-</div>
-{% endif %}
 
 <script nonce="{{ csp_nonce }}">
 const log = document.getElementById('chat-log');

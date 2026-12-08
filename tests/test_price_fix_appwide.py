@@ -309,12 +309,15 @@ class TestCoinDetail24h(AppwideBase):
 
 
 class TestCoinPopup24h(AppwideBase):
-    def test_popup_24h_from_chart_points(self):
+    def test_old_coin_url_redirects_to_the_detail_page(self):
+        # The popup is gone: the old URL redirects to the detail
+        # page, whose 24h % is pinned by TestCoinDetail24h above.
         self.feed.ingest(MINT3, 1.00, "helius-stream")
         self.feed.ingest(MINT3, 1.01, "helius-stream")
-        html = self._html("/coins/%s" % MINT3)
-        self.assertIn('24h <span class="up">+1.0%</span>', html)
-        self.assertNotIn("24h change unavailable", html)
+        resp = self.client.get("/coins/%s" % MINT3)
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.headers["Location"],
+                         "/coins/%s/detail" % MINT3)
 
 
 class TestBotDetailPrice(AppwideBase):

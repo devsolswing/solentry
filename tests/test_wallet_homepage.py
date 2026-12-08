@@ -570,9 +570,11 @@ class TestTrenchesList(HomeBase):
         self.assertIn("MOON", html)
         self.assertIn("$0.0012", html)
         self.assertIn("+12.5% 1h", html)
-        self.assertIn(f"/coins/{mint}", html)
+        # A Trenches row links to the coin's detail page now,
+        # not to a buy popup.
+        self.assertIn(f"/coins/{mint}/detail", html)
 
-    def test_trenches_popup_has_buy_sell_sellall(self):
+    def test_trenches_coin_opens_its_detail_page(self):
         mint = generate_keypair()[1]
         self.trenches_patch.stop()
         self.trenches_patch = mock.patch.object(
@@ -599,8 +601,18 @@ class TestTrenchesList(HomeBase):
             "avg_price) VALUES (?, ?, ?, ?)",
             (self.user_id, mint, 5.0, 0.001))
         self.db.commit()
-        html = self._html(f"/coins/{mint}")
-        self.assertIn("Moon Coin", html)
+        # Tapping a Trenches coin opens its detail page now, not
+        # a buy popup — the old URL redirects there. The page
+        # names the coin from identity resolution, not from the
+        # scan row, so a mint nothing has named yet shows
+        # "Unknown coin" — the price and the Buy / Sell / Sell
+        # all forms are what the tap is for.
+        resp = self.client.get(f"/coins/{mint}")
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.headers["Location"],
+                         f"/coins/{mint}/detail")
+        html = self._html(f"/coins/{mint}/detail")
+        self.assertIn("$0.0012", html)
         self.assertIn("Buy", html)
         self.assertIn("Sell", html)
         self.assertIn("Sell all", html)
@@ -655,16 +667,20 @@ class TestChartsModule(unittest.TestCase):
         self.assertEqual(CHART_RANGES["24h"][1], CHART_RANGES["1d"][1])
 
     def test_market_chart_uses_feed_ticks_for_mint(self):
-        # Charts are feed-only now: points come from the live
-        # feed's recorded ticks for the mint — no CoinGecko.
+        # A down GeckoTerminal falls back to the feed's recorded
+        # ticks for the mint — no CoinGecko, never the live API
+        # in a unit test.
         from tradingbot.charts import fetch_market_chart
         from tradingbot.livefeed import LiveFeed
+
+        def _down(url):
+            raise RuntimeError("geckoterminal down")
 
         feed = LiveFeed()
         base = 1790000000000 // 900_000 * 900_000 / 1000.0
         feed.ingest(MINT, 0.5, "test", now=base)
         feed.ingest(MINT, 0.55, "test", now=base + 60.0)
-        out = fetch_market_chart(MINT, 1, feed=feed)
+        out = fetch_market_chart(MINT, 1, feed=feed, http_get=_down)
         self.assertIsNone(out["error"])
         self.assertEqual(len(out["points"]), 2)
         self.assertEqual(out["points"][0]["price"], 0.5)
@@ -674,7 +690,11 @@ class TestChartsModule(unittest.TestCase):
         from tradingbot.charts import fetch_market_chart
         from tradingbot.livefeed import LiveFeed
 
-        out = fetch_market_chart(MINT, 1, feed=LiveFeed())
+        def _down(url):
+            raise RuntimeError("geckoterminal down")
+
+        out = fetch_market_chart(MINT, 1, feed=LiveFeed(),
+                                 http_get=_down)
         self.assertEqual(out["points"], [])
         self.assertIsNotNone(out["error"])
 
@@ -682,12 +702,16 @@ class TestChartsModule(unittest.TestCase):
         from tradingbot.charts import fetch_market_chart
         from tradingbot.livefeed import LiveFeed
 
+        def _down(url):
+            raise RuntimeError("geckoterminal down")
+
         # A symbol is not a coin any more — never fake data.
-        out = fetch_market_chart("SOL", 7, feed=LiveFeed())
+        out = fetch_market_chart("SOL", 7, feed=LiveFeed(),
+                                 http_get=_down)
         self.assertEqual(out["points"], [])
         self.assertIn("no chart history", out["error"])
         # No feed at all is an error, not an empty chart.
-        out = fetch_market_chart(MINT, 7, feed=None)
+        out = fetch_market_chart(MINT, 7, feed=None, http_get=_down)
         self.assertEqual(out["points"], [])
         self.assertIn("live feed unavailable", out["error"])
 

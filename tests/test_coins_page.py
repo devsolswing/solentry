@@ -390,7 +390,7 @@ class TestCoinSearch(CoinsPageBase):
         # A devnet mint the feed has never seen still resolves: the
         # honest label, no price — never a fabricated name or price.
         # The real buy is priced from the bonding curve, not the
-        # feed, so the coin is still buyable from the popup.
+        # feed, so the coin is still buyable from its detail page.
         gate = GATE
         with mock.patch.object(charts_mod, "_chain_prices_for_mints",
                                return_value={}), \

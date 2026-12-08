@@ -2,9 +2,10 @@
 buy flow's managing-bot selectors.
 
 The dashboard's Quick buy card (and its /paper/buy + /paper/sell
-endpoints) are gone — buys and sells live only in the coin popup and
-the coin detail page, so the buy tests post to /coins/<coin>/buy and
-get the confirmation page (200), not a redirect."""
+endpoints) are gone — buys and sells live only in the coin detail
+page, so the buy tests post to /coins/<coin>/buy and get the
+confirmation page (200), not a redirect. The old coin popup URL
+(/coins/<id>) only redirects to the detail page now."""
 
 import tempfile
 import unittest
@@ -377,9 +378,10 @@ class TestBuySelectors(unittest.TestCase):
             "SELECT cash_usd FROM paper_portfolio").fetchone()["cash_usd"]
         self.assertEqual(cash_after, cash_before)
 
-    def test_popup_buy_form_follows_active_mode(self):
+    def test_detail_buy_form_follows_active_mode(self):
         self._create()
-        html = self.client.get(f"/coins/{GATE}").get_data(as_text=True)
+        html = self.client.get(f"/coins/{GATE}/detail").get_data(
+            as_text=True)
         self.assertIn("Buy (paper)", html)
         self.assertIn('name="amount_sol"', html)
         self.assertIn('name="bot_id"', html)
@@ -387,9 +389,17 @@ class TestBuySelectors(unittest.TestCase):
         self.client.post("/choose-mode", data={
             "csrf_token": csrf(self.client, "/dashboard"),
             "mode": "devnet"})
-        html = self.client.get(f"/coins/{GATE}").get_data(as_text=True)
+        html = self.client.get(f"/coins/{GATE}/detail").get_data(
+            as_text=True)
         self.assertIn("Buy (real, devnet)", html)
         self.assertIn("Choose a real bot", html)
+
+    def test_old_coin_url_redirects_to_the_detail_page(self):
+        self._create()
+        resp = self.client.get(f"/coins/{GATE}")
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.headers["Location"],
+                         f"/coins/{GATE}/detail")
 
 
 if __name__ == "__main__":

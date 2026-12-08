@@ -9,7 +9,10 @@ Rules under test:
   are still building (or there is no data yet), never a made-up
   chart. Fewer than two candles draws nothing.
 - Page 5: the detail chart is a real candlestick chart by default,
-  built ONLY from the live feed's recorded ticks for the mint
+  built from real GeckoTerminal OHLCV history for the coin's own
+  pool from the start — so a fresh coin shows its market right
+  away instead of "still building" — extended live by the feed's
+  recorded ticks past the last history candle
   (mint_candles_from_feed / fetch_market_chart with a feed — there
   is no CoinGecko OHLC any more, and symbols are not coins), with
   a button in the corner switching to the regular line chart. Both
@@ -17,7 +20,9 @@ Rules under test:
   chart does not redraw every second: live ticks re-render it at
   most once per candle interval, via the candles endpoint. The
   price number still updates every second — that is the price, not
-  the chart.
+  the chart. GeckoTerminal is chart history display only — never a
+  trading price — and any failure falls back to the feed's ticks
+  alone, never a made-up chart.
 - Page 3: the homepage balance area has a compact candlestick chart
   with duration options (1h / 1d / 1w / 1m / 1y / All) and the same
   candle/line toggle. Its candles come ONLY from the recorded
@@ -38,6 +43,7 @@ from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 from tradingbot import candles as candles_mod
+import tradingbot.charts as charts_mod
 import tradingbot.prices as prices
 import tradingbot.routes as routes
 from helpers import csrf, make_client, signup
@@ -317,10 +323,49 @@ class TestCandlesSvg(unittest.TestCase):
         self.assertEqual(candles_mod.line_svg([]), "")
 
 
-class TestFetchMarketChartFeedOnly(unittest.TestCase):
-    """Charts are feed-only now: fetch_market_chart builds points
-    from the live feed's recorded ticks for a mint. CoinGecko OHLC
-    (fetch_ohlc) is gone, and a symbol is not a coin any more."""
+def _raising_http_get(url):
+    """A GeckoTerminal that is down: every call raises, so the
+    chart must fall back to the feed's ticks alone — determinism,
+    never the live API in a unit test."""
+    raise RuntimeError("geckoterminal down")
+
+
+def _fixture_gt_http_get(rows_1m=None, rows_5m=None):
+    """A GeckoTerminal fixture: the mint's pool lookup returns one
+    pump.fun pool, and the OHLCV endpoint returns the given rows
+    ([ts_seconds, open, high, low, close, volume], newest first,
+    as the real API returns them). Rows are fixture data, never
+    picture numbers."""
+    def _get(url):
+        if "/tokens/" in url and "/pools" in url:
+            return {"data": [{"attributes": {
+                "address": "POOLADDR", "reserve_in_usd": "100"},
+                "relationships": {"dex": {"data": {
+                    "id": "pump-fun"}}}}]}
+        if "/ohlcv/minute" in url:
+            rows = rows_1m if "aggregate=1" in url else rows_5m
+            return {"data": {"attributes": {
+                "ohlcv_list": list(reversed(rows or []))}}}
+        raise AssertionError("unexpected url: %s" % url)
+    return _get
+
+
+class TestFetchMarketChart(unittest.TestCase):
+    """The detail chart is real history first: fetch_market_chart
+    and mint_candles_from_feed take GeckoTerminal OHLCV history
+    for the coin's own pool — so a fresh coin shows its market
+    from the start — and extend it live with the feed's recorded
+    ticks past the last history candle. GeckoTerminal is chart
+    history display only, never a trading price. Any failure
+    falls back to the feed's ticks alone; a mint with neither
+    returns no points and an error, never a made-up chart.
+    CoinGecko OHLC (fetch_ohlc) is gone, and a symbol is not a
+    coin any more."""
+
+    def setUp(self):
+        charts_mod._gt_history_cache.clear()
+        charts_mod._gt_pool_cache.clear()
+        charts_mod._gt_ohlcv_cache.clear()
 
     def _feed_with_ticks(self, count=10, step=60.0, base_price=0.5):
         from tradingbot.livefeed import LiveFeed
@@ -332,11 +377,23 @@ class TestFetchMarketChartFeedOnly(unittest.TestCase):
                         now=base + i * step)
         return feed
 
+    def _gt_rows(self, count=6, step=300, base_price=0.5):
+        """Fixture OHLCV rows, oldest first: `count` 5-minute
+        candles starting at the aligned base, rising 0.01 each."""
+        base = ALIGNED_BASE_TS // 1000
+        rows = []
+        for i in range(count):
+            price = base_price + i * 0.01
+            rows.append([base + i * step, price, price + 0.005,
+                         price - 0.005, price, 100])
+        return rows
+
     def test_market_chart_from_feed_ticks(self):
         from tradingbot.charts import fetch_market_chart
 
         feed = self._feed_with_ticks()
-        out = fetch_market_chart(MINT, 1, feed=feed)
+        out = fetch_market_chart(MINT, 1, feed=feed,
+                                 http_get=_raising_http_get)
         self.assertIsNone(out["error"])
         self.assertEqual(len(out["points"]), 10)
         self.assertEqual(out["points"][0]["price"], 0.5)
@@ -349,7 +406,8 @@ class TestFetchMarketChartFeedOnly(unittest.TestCase):
         feed = self._feed_with_ticks()
         # 10 ticks a minute apart; a ~86-second window keeps only
         # the last two.
-        out = fetch_market_chart(MINT, 0.001, feed=feed)
+        out = fetch_market_chart(MINT, 0.001, feed=feed,
+                                 http_get=_raising_http_get)
         self.assertIsNone(out["error"])
         self.assertEqual(len(out["points"]), 2)
 
@@ -357,7 +415,8 @@ class TestFetchMarketChartFeedOnly(unittest.TestCase):
         from tradingbot.charts import fetch_market_chart
         from tradingbot.livefeed import LiveFeed
 
-        out = fetch_market_chart(MINT, 1, feed=LiveFeed())
+        out = fetch_market_chart(MINT, 1, feed=LiveFeed(),
+                                 http_get=_raising_http_get)
         self.assertEqual(out["points"], [])
         self.assertIsNotNone(out["error"])
         self.assertIn("no live ticks", out["error"])
@@ -366,14 +425,16 @@ class TestFetchMarketChartFeedOnly(unittest.TestCase):
         from tradingbot.charts import fetch_market_chart
 
         out = fetch_market_chart("SOL", 1,
-                                 feed=self._feed_with_ticks())
+                                 feed=self._feed_with_ticks(),
+                                 http_get=_raising_http_get)
         self.assertEqual(out["points"], [])
         self.assertIn("no chart history", out["error"])
 
     def test_market_chart_without_feed_is_an_error(self):
         from tradingbot.charts import fetch_market_chart
 
-        out = fetch_market_chart(MINT, 1, feed=None)
+        out = fetch_market_chart(MINT, 1, feed=None,
+                                 http_get=_raising_http_get)
         self.assertEqual(out["points"], [])
         self.assertIn("live feed unavailable", out["error"])
 
@@ -381,7 +442,8 @@ class TestFetchMarketChartFeedOnly(unittest.TestCase):
         from tradingbot.charts import mint_candles_from_feed
 
         feed = self._feed_with_ticks(count=30, step=5.0)
-        candles = mint_candles_from_feed(MINT, 60, feed)
+        candles = mint_candles_from_feed(MINT, 60, feed,
+                                         http_get=_raising_http_get)
         # 30 ticks over 150s in 1-minute buckets: 3 candles.
         self.assertEqual(len(candles), 3)
         # First bucket: 12 ticks rising 0.50 -> 0.61 in 0.01 steps.
@@ -394,9 +456,114 @@ class TestFetchMarketChartFeedOnly(unittest.TestCase):
         from tradingbot.charts import mint_candles_from_feed
         from tradingbot.livefeed import LiveFeed
 
-        self.assertEqual(mint_candles_from_feed(MINT, 60, None), [])
         self.assertEqual(
-            mint_candles_from_feed(MINT, 60, LiveFeed()), [])
+            mint_candles_from_feed(MINT, 60, None,
+                                   http_get=_raising_http_get), [])
+        self.assertEqual(
+            mint_candles_from_feed(MINT, 60, LiveFeed(),
+                                   http_get=_raising_http_get), [])
+
+    def test_market_chart_shows_history_for_a_fresh_coin(self):
+        """A fresh coin with no feed ticks at all still has a
+        chart: its real GeckoTerminal history, from the start."""
+        from tradingbot.charts import fetch_market_chart
+        from tradingbot.livefeed import LiveFeed
+
+        rows = self._gt_rows()
+        out = fetch_market_chart(
+            MINT, 1, feed=LiveFeed(),
+            http_get=_fixture_gt_http_get(rows_5m=rows))
+        self.assertIsNone(out["error"])
+        self.assertEqual(len(out["points"]), 6)
+        self.assertEqual(out["points"][0]["price"], 0.5)
+        self.assertEqual(out["points"][-1]["price"], 0.55)
+        self.assertEqual(out["points"][0]["ts"], ALIGNED_BASE_TS)
+
+    def test_mint_candles_show_history_for_a_fresh_coin(self):
+        """The same fresh coin's candlesticks are the history
+        rows themselves — one real candle per minute."""
+        from tradingbot.charts import mint_candles_from_feed
+        from tradingbot.livefeed import LiveFeed
+
+        rows = [[ALIGNED_BASE_TS // 1000 + i * 60,
+                 0.5 + i * 0.01, 0.5 + i * 0.01 + 0.005,
+                 0.5 + i * 0.01 - 0.005, 0.5 + i * 0.01, 100]
+                for i in range(5)]
+        candles = mint_candles_from_feed(
+            MINT, 60, LiveFeed(),
+            http_get=_fixture_gt_http_get(rows_1m=rows))
+        self.assertEqual(len(candles), 5)
+        self.assertEqual(candles[0]["open"], 0.5)
+        self.assertEqual(candles[-1]["close"], 0.54)
+        self.assertEqual(candles[0]["ts"], ALIGNED_BASE_TS)
+
+    def test_market_chart_merges_history_and_live_tail(self):
+        """History closes plus feed ticks newer than the last
+        history candle — the live tail extends the series, and
+        no point is drawn twice."""
+        from tradingbot.charts import fetch_market_chart
+
+        rows = self._gt_rows()
+        # Move the feed ticks past the last history candle.
+        from tradingbot.livefeed import LiveFeed
+        feed = LiveFeed()
+        base = ALIGNED_BASE_TS / 1000.0 + 6 * 300
+        feed.ingest(MINT, 0.6, "test", now=base)
+        feed.ingest(MINT, 0.61, "test", now=base + 60)
+        out = fetch_market_chart(
+            MINT, 1, feed=feed,
+            http_get=_fixture_gt_http_get(rows_5m=rows))
+        self.assertIsNone(out["error"])
+        self.assertEqual(len(out["points"]), 8)
+        self.assertEqual(out["points"][0]["price"], 0.5)
+        self.assertEqual(out["points"][-1]["price"], 0.61)
+
+    def test_mint_candles_merge_history_and_live_tail(self):
+        """History candles plus tail candles from feed ticks
+        newer than the last history candle — no bucket twice."""
+        from tradingbot.charts import mint_candles_from_feed
+        from tradingbot.livefeed import LiveFeed
+
+        rows = [[ALIGNED_BASE_TS // 1000 + i * 60,
+                 0.5 + i * 0.01, 0.5 + i * 0.01 + 0.005,
+                 0.5 + i * 0.01 - 0.005, 0.5 + i * 0.01, 100]
+                for i in range(5)]
+        feed = LiveFeed()
+        base = ALIGNED_BASE_TS / 1000.0 + 5 * 60
+        feed.ingest(MINT, 0.55, "test", now=base)
+        feed.ingest(MINT, 0.56, "test", now=base + 60)
+        candles = mint_candles_from_feed(
+            MINT, 60, feed,
+            http_get=_fixture_gt_http_get(rows_1m=rows))
+        self.assertEqual(len(candles), 7)
+        self.assertEqual(candles[0]["open"], 0.5)
+        self.assertEqual(candles[-1]["close"], 0.56)
+
+    def test_geckoterminal_failure_falls_back_to_feed(self):
+        """The API down: the chart is the feed's ticks alone —
+        never an error page, never a made-up chart."""
+        from tradingbot.charts import fetch_market_chart
+        from tradingbot.charts import mint_candles_from_feed
+
+        feed = self._feed_with_ticks()
+        out = fetch_market_chart(MINT, 1, feed=feed,
+                                 http_get=_raising_http_get)
+        self.assertIsNone(out["error"])
+        self.assertEqual(len(out["points"]), 10)
+        candles = mint_candles_from_feed(
+            MINT, 60, self._feed_with_ticks(count=30, step=5.0),
+            http_get=_raising_http_get)
+        self.assertEqual(len(candles), 3)
+
+    def test_geckoterminal_ohlcv_empty_on_failure(self):
+        from tradingbot.charts import geckoterminal_ohlcv
+
+        self.assertEqual(
+            geckoterminal_ohlcv(MINT, "minute", 5, 288,
+                                http_get=_raising_http_get), [])
+        self.assertEqual(
+            geckoterminal_ohlcv("SOL", "minute", 5, 288,
+                                http_get=_raising_http_get), [])
 
 
 class TestMintIdentities(unittest.TestCase):
@@ -487,8 +654,16 @@ class TestCoinDetailCandles(CandleBase):
             return_value={"buys": 120, "sells": 80,
                           "buys_pct": 60.0, "sells_pct": 40.0})
         self.flow_patch.start()
+        # No GeckoTerminal history in these tests: the detail chart
+        # is exercised from the feed's recorded ticks alone, so no
+        # test depends on the live API. The history path has its
+        # own fixture tests below (TestFetchMarketChart).
+        self.gt_patch = mock.patch.object(
+            charts_mod, "geckoterminal_ohlcv", return_value=[])
+        self.gt_patch.start()
         self.addCleanup(self.chart_patch.stop)
         self.addCleanup(self.flow_patch.stop)
+        self.addCleanup(self.gt_patch.stop)
 
     def test_detail_shows_candlesticks_with_toggle_to_line(self):
         # Held, so the row comes from _coin_rows and carries the
@@ -550,9 +725,10 @@ class TestCoinDetailCandles(CandleBase):
 
     def test_detail_mint_with_no_feed_history_is_still_building(self):
         self._hold_mint()
-        # No feed ticks ingested: no candles, even though the
-        # mocked market chart has points — candles come from the
-        # feed alone.
+        # No feed ticks ingested and no GeckoTerminal history
+        # (patched to none above): no candles, even though the
+        # mocked market chart has points — candles come from real
+        # history + the feed, never invented.
         html = self._html(f"/coins/{MINT}/detail")
         self.assertIn("Candles are still building", html)
         self.assertNotIn('aria-label="Candlestick chart"', html)

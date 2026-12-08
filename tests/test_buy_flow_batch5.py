@@ -203,9 +203,18 @@ class TestBatch5HomepagePopupRender(unittest.TestCase):
         self.assertIn('name="bot_id"', buy)
         self.assertNotIn(WARNING, html)
 
-    def test_coin_popup_keeps_the_picker(self):
-        html = self._html(f"/coins/{GATE}")
-        self.assertIn("Bot to look after this coin", html)
+    def test_old_coin_url_redirects_to_the_detail_page(self):
+        """The old coin popup URL is a redirect now: tapping a
+        Trenches coin opens its detail page instead of a popup,
+        and old /coins/<id> links land there too."""
+        resp = self.client.get(f"/coins/{GATE}")
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.headers["Location"],
+                         f"/coins/{GATE}/detail")
+
+    def test_old_coin_url_redirects_unknown_coin_to_404(self):
+        resp = self.client.get("/coins/not-a-coin")
+        self.assertEqual(resp.status_code, 404)
 
     def test_coin_detail_keeps_the_picker(self):
         html = self._html(f"/coins/{GATE}/detail")

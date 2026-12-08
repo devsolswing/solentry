@@ -3143,14 +3143,13 @@ def register_routes(app: Flask) -> None:
         converting at a guessed rate."""
         return _feed_sol_price_usd(app)
 
-    def _dashboard_data(app, user, popup_coin=None, include_trenches=True,
+    def _dashboard_data(app, user, include_trenches=True,
                         chart_range="all"):
         """Everything the coins page (dashboard) renders, for the
         ACTIVE mode only: paper shows the paper portfolio, paper
         bots and paper activity; real shows the real wallet,
         real bots and real activity. The two modes never mix on a
-        page. `popup_coin` is the coin row for the open coin popup,
-        or None. The wallet homepage reuses this data (with
+        page. The wallet homepage reuses this data (with
         include_trenches=False) for its coins list and portfolio
         header. `chart_range` picks which recorded-snapshot range
         the portfolio chart shows (pnl.RANGES keys; anything else
@@ -3261,26 +3260,6 @@ def register_routes(app: Flask) -> None:
         signing_bot = signing_bot_mod.get_signing_bot(db, user["id"])
         trenches_rows, trenches_error = (
             _trenches_list(app) if include_trenches else ([], None))
-        # Coin popup sell form: the popup holding's SOL value +
-        # prefill (same rule as the coin detail page).
-        popup_held_sol, popup_sell_prefill = (
-            _sell_prefill_for_row(popup_coin, sol_price)
-            if popup_coin is not None else (None, None))
-        # D2: the popup's 24h % from the coin's 24h chart points —
-        # the same derivation as the coin detail page, so the % and
-        # the chart can never disagree. The row's change_24h is
-        # hardcoded None in _coin_rows (the feed never carries a
-        # 24h % and _feed_price_list never has one), so the popup
-        # showed "—" always. One feed-history read, only when a
-        # popup is actually open — never on a plain dashboard
-        # render. None while the series has fewer than 2 points.
-        if popup_coin is not None:
-            _popup_chart = fetch_market_chart(
-                popup_coin["coin_id"], 1,
-                feed=app.config.get("LIVE_FEED"))
-            popup_coin["change_24h"] = change_pct_from_points(
-                [p["price"] for p in _popup_chart.get("points") or []
-                 if p.get("price") is not None])
         # Each row's position value in SOL (the home page shows
         # the SOL value to 5 decimals, never the unit price): the
         # row's USD value — live price, or cost when there is no
@@ -3340,9 +3319,6 @@ def register_routes(app: Flask) -> None:
                 "support_id": signing_bot["support_id"]
                 if signing_bot else "",
                 "sol_price_usd": sol_price,
-                "popup_coin": popup_coin,
-                "held_sol_value": popup_held_sol,
-                "sell_prefill_sol": popup_sell_prefill,
                 "trenches_rows": trenches_rows,
                 "trenches_error": trenches_error}
 
@@ -3664,32 +3640,19 @@ def register_routes(app: Flask) -> None:
         return redirect(url_for("wallet"))
 
     # ------------------------------------------------------------------
-    # Coin popup: tap a coin on the coins page and get Buy / Sell /
-    # Send / Receive for it. After any action, a confirmation page
-    # states the result, then the user goes back to the coins screen.
+    # Coin popup — retired 2026-12-07 (owner): tapping a coin now
+    # opens its detail page instead of a buy popup, so this route
+    # only redirects old links and bookmarks to the detail page.
+    # An unknown coin still 404s, exactly as before.
     # ------------------------------------------------------------------
     @app.route("/coins/<coin_id>")
     @login_required
     def coin_popup(coin_id: str):
-        """The coins page with the popup open for one coin."""
-        user = _current_user(app)
-        db = _db(app)
-        mode = _active_mode(db, user["id"])
-        coin_id_resolved, price, _source = _resolve_coin_price(coin_id)
+        """Old coin-popup URL: redirect to the coin detail page."""
+        coin_id_resolved, _price, _source = _resolve_coin_price(coin_id)
         if coin_id_resolved is None:
             abort(404)
-        prices = _feed_price_list(app)
-        rows, _balances_stale = _coin_rows(db, user["id"], mode, prices, feed=app.config.get("LIVE_FEED"), app=app)
-        row = next((r for r in rows
-                    if r["coin_id"] == coin_id_resolved), None)
-        if row is None:
-            # Known coin, not in the list (no holding, no price) —
-            # build its row from what we know.
-            row = _unlisted_coin_row(coin_id_resolved, price, prices,
-                                     db=db,
-                                     rpc_url=_cfg(app).rpc_url)
-        data = _dashboard_data(app, user, popup_coin=row)
-        return render_template("dashboard.html", **data)
+        return redirect(url_for("coin_detail", coin_id=coin_id_resolved))
 
     # ------------------------------------------------------------------
     # Coin detail page: tap a coin on the wallet homepage (or the
@@ -3697,8 +3660,9 @@ def register_routes(app: Flask) -> None:
     # sellers %, and Buy / Sell / Sell all — all in SOL. The chart
     # ranges are 24hr / 1day / 1w / 1m / 1y / all-time (24hr and 1day
     # are the same 1-day window, shown under both labels). Chart data
-    # is real (the live feed's recorded ticks for the mint) or the
-    # page says "No data yet" — never invented. Buyers/sellers %
+    # is real: GeckoTerminal OHLCV history for the coin's own pool
+    # from the start, extended live by the feed's recorded ticks —
+    # or the page says "No data yet", never invented. Buyers/sellers %
     # comes from DexScreener 24h buy/sell txn counts; "—" when the
     # feed has none.
     # ------------------------------------------------------------------
@@ -3725,14 +3689,15 @@ def register_routes(app: Flask) -> None:
         _label, days = CHART_RANGES[range_key]
         feed = app.config.get("LIVE_FEED")
         chart = fetch_market_chart(coin_id_resolved, days, feed=feed)
-        # The chart is a real candlestick chart: live-feed tick
-        # history for the mint. The line ("regular") view is drawn
-        # from the same candles, so the two views can never
+        # The chart is a real candlestick chart: GeckoTerminal
+        # history for the mint from the start, extended live by
+        # the feed's recorded ticks. The line ("regular") view is
+        # drawn from the same candles, so the two views can never
         # disagree. The market chart is still fetched — the 24h
         # high/low come from it, as before.
         chart_interval = candles_mod.interval_for_mint(range_key)
         candles = mint_candles_from_feed(
-            coin_id_resolved, chart_interval, feed)
+            coin_id_resolved, chart_interval, feed, days=days)
         chart_error = chart.get("error") if not candles else None
         candles_svg = candles_mod.candles_svg(candles, unit="$")
         line_svg = candles_mod.line_svg(candles, unit="$")
@@ -3835,9 +3800,10 @@ def register_routes(app: Flask) -> None:
     @login_required
     def coin_candles(coin_id: str):
         """Fresh candle SVGs for the coin detail chart's live
-        re-render. Same data as the page load: live-feed tick
-        history for the mint. The chart re-renders from this at
-        most once per candle interval — the page never redraws
+        re-render. Same data as the page load: GeckoTerminal
+        history for the mint from the start, extended live by
+        the feed's recorded ticks. The chart re-renders from this
+        at most once per candle interval — the page never redraws
         every second. Login required; a coin with no candles yet
         reports count 0 and the page says the candles are still
         building, never a made-up chart."""
@@ -3850,7 +3816,8 @@ def register_routes(app: Flask) -> None:
         _label, days = CHART_RANGES[range_key]
         interval = candles_mod.interval_for_mint(range_key)
         candles = mint_candles_from_feed(
-            resolved, interval, app.config.get("LIVE_FEED"))
+            resolved, interval, app.config.get("LIVE_FEED"),
+            days=days)
         return jsonify({"ok": True, "coin_id": resolved,
                         "candles_svg": candles_mod.candles_svg(
                             candles, unit="$"),

@@ -54,10 +54,11 @@ class TestPageNumberSource(unittest.TestCase):
                          "passkey_login_finish"):
             self.assertIsNone(page_number_for(endpoint), endpoint)
 
-    def test_coin_popup_alias_is_the_dashboard_number(self):
-        self.assertEqual(page_number_for("coin_popup"),
-                         page_number_for("dashboard"))
-        self.assertEqual(page_number_for("coin_popup"), 4)
+    def test_coin_popup_has_no_number(self):
+        # The old coin-popup route only redirects to the coin
+        # detail page now — a redirect is not a page, so it
+        # carries no number (the detail page is 5).
+        self.assertIsNone(page_number_for("coin_popup"))
 
     def test_no_template_hardcodes_a_page_number(self):
         # The only place "Page N" may appear is _page_id.html, and
@@ -184,9 +185,15 @@ class TestPageNumbersRender(unittest.TestCase):
         self.assertNotIn("page-id", html)
         self.assertIn("HOME of the $GATE", html)
 
-    def test_coin_popup_keeps_the_dashboard_number(self):
-        self._assert_page_id(self._html(self.client, f"/coins/{GATE_MINT}"),
-                             4)
+    def test_old_coin_url_redirects_to_the_detail_page(self):
+        # The old coin-popup URL redirects to the coin detail
+        # page, which keeps its own number (5).
+        self._assert_page_id(
+            self._html(self.client, f"/coins/{GATE_MINT}/detail"), 5)
+        resp = self.client.get(f"/coins/{GATE_MINT}")
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.headers["Location"],
+                         f"/coins/{GATE_MINT}/detail")
 
     def test_forgot_password_steps(self):
         # Set a recovery question, then walk the forgot flow on the

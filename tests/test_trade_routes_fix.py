@@ -117,10 +117,10 @@ class TestSellScreen(CoinsPageBase):
         self.assertIn('max="0.990099"', html)
         self.assertIn("\u2248 2,000,000 GATE", html)
 
-    def test_popup_sell_form_prefills_the_same(self):
+    def test_detail_sell_form_prefills_the_same(self):
         self._choose_mode("paper")
         self._seed_gate(1_000_000)
-        html = self._html(f"/coins/{GATE}")
+        html = self._html(f"/coins/{GATE}/detail")
         self.assertIn("$0.00000050", html)
         self.assertIn('value="0.05"', html)
         self.assertIn('max="0.05"', html)

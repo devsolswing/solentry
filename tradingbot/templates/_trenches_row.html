@@ -11,7 +11,7 @@
    on the same poll (Helius ticks carry no 1h %, so the tick
    path alone can never move it). data-trenches-mint lets the
    5s list refresh match this row to the server's rows. #}
-<a class="coin-row trenches-row" href="{{ url_for('coin_popup', coin_id=t.mint) }}" data-trenches-mint="{{ t.mint }}">
+<a class="coin-row trenches-row" href="{{ url_for('coin_detail', coin_id=t.mint) }}" data-trenches-mint="{{ t.mint }}">
   {% if t.image_url %}
   <img class="coin-img" src="{{ t.image_url }}" alt="{{ t.name }} logo" loading="lazy">
   {% else %}

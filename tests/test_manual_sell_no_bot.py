@@ -266,7 +266,8 @@ class TestManualSellNoBot(ManualSellBase):
         self.client.post(f"/coins/{GRAD_MINT}/buy", data={
             "csrf_token": csrf(self.client, f"/coins/{GRAD_MINT}"),
             "usd": "10", "bot_id": ""})
-        html = self.client.get(f"/coins/{GRAD_MINT}").get_data(as_text=True)
+        html = self.client.get(
+            f"/coins/{GRAD_MINT}/detail").get_data(as_text=True)
         self.assertIn("Sell (paper)", html)
         self.assertIn("You hold", html)
         self.assertIn('name="amount_sol"', html)

@@ -83,12 +83,12 @@ def page_list():
                     "target": PAGE_TARGETS.get(endpoint, endpoint)})
     return out
 
-# Endpoints that render another page, not their own: the coins page
-# with a coin popup open is the coins page (dashboard), so it carries
-# the dashboard's number.
-PAGE_ALIASES = {
-    "coin_popup": "dashboard",
-}
+# Endpoints that render another page, not their own: none right
+# now. The old coin-popup route (/coins/<id>) only redirects to
+# the coin detail page, so it is not a page and carries no number
+# — popups, overlays, confirm screens, redirects and API/action
+# endpoints get no number (see page_number_for).
+PAGE_ALIASES = {}
 
 
 def page_number_for(endpoint):

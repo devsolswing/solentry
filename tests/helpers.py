@@ -36,8 +36,13 @@ def make_client(tmpdir: str):
 
 
 def csrf(client, path: str) -> str:
-    """Fetch a page and pull the csrf token out of its forms."""
-    resp = client.get(path)
+    """Fetch a page and pull the csrf token out of its forms.
+
+    Follows redirects: a helper that fetches a page for its token
+    should land on the page, not on the redirect in front of it
+    (the old /coins/<id> URL redirects to the coin detail page
+    now, and the token lives in the detail page's forms)."""
+    resp = client.get(path, follow_redirects=True)
     html = resp.get_data(as_text=True)
     m = re.search(r'name="csrf_token" value="([0-9a-f]+)"', html)
     assert m, f"no csrf token on {path}"
