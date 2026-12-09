@@ -53,14 +53,16 @@ Design (stream what you hold, pull what you discover):
   it resubscribes and backfills from direct chain reads, so no mint
   is left showing a stale price as live. The reconnect is
   self-healing, not just retrying: it connects FIRST with the
-  known subscription set (the 60s refresh inside the recv loop
-  adds new mints once the socket is live), so a degraded RPC can
-  no longer wedge the thread in pre-connect work the watchdog
-  cannot see; it fails a connection fast when its subscribes are
-  never confirmed (10s confirm deadline — a connection that is
-  connected but subscribed to nothing looks exactly like a quiet
-  market to the 45s watchdog); and the refresh thread alarms when
-  the stream thread itself has made no progress for 3 minutes.
+  known subscription set (the 30s refresh inside the recv loop
+  adds new mints once the socket is live — and, since the refresh
+  runs before the watchdog check, also while the socket is
+  silent), so a degraded RPC can no longer wedge the thread in
+  pre-connect work the watchdog cannot see; it fails a connection
+  fast when its subscribes are never confirmed (10s confirm
+  deadline — a connection that is connected but subscribed to
+  nothing looks exactly like a quiet market to the 45s watchdog);
+  and the refresh thread alarms when the stream thread itself
+  has made no progress for 3 minutes.
   Every reconnect attempt and its outcome is logged, and the
   watchdog message counts CONFIRMED subscriptions, not desired
   ones — so "subscribed to nothing" is visible in the logs instead
@@ -97,7 +99,7 @@ import websocket
 from .prices import get_sol_price_usd
 from .pumpfun import (bonding_curve_pda, curve_spot_price_sol,
                       parse_bonding_curve)
-from .solana import base58_encode
+from .solana import base58_encode, rpc_client_for_config
 
 log = logging.getLogger("tradingbot.streaming")
 
@@ -171,8 +173,22 @@ STREAM_THREAD_STALL_SECONDS = 180.0
 RECONNECT_BASE_SECONDS = 1.0
 RECONNECT_MAX_SECONDS = 60.0
 # How often the subscription set is re-derived (held + watched
-# mints change as bots trade and browsers come and go).
-SUBSCRIPTION_REFRESH_SECONDS = 60.0
+# mints change as bots trade and browsers come and go). MUST stay
+# below WATCHDOG_SILENCE_SECONDS: at 60s the refresh could never
+# run — the 45s watchdog always fired first, so after a restart
+# the stream watched its 1 startup mint forever and never added
+# the Trenches coins (Dec 6 stall). At 30s a refresh is
+# guaranteed at least once per watchdog cycle.
+SUBSCRIPTION_REFRESH_SECONDS = 30.0
+# Server-liveness probe (see _send_slot_probe): a getSlot request
+# over the live socket. Its JSON-RPC response is a data frame, so
+# it resets the watchdog clock when the server is alive — which
+# separates "server alive, accounts quiet" from "server dead"
+# (the 30s ping cannot do this: websocket-client swallows pongs).
+# Same constraint as the refresh: MUST stay below
+# WATCHDOG_SILENCE_SECONDS, or the probe can never fire before
+# the watchdog kills a silent socket.
+SLOT_PROBE_SECONDS = 30.0
 # Stale-tick refresh: a subscribed mint whose feed tick is stale
 # (or missing) is re-read from the chain at most this often, so
 # "no data" is brief without hammering the RPC.
@@ -588,6 +604,18 @@ class HeliusStream:
         self._last_progress_at = 0.0
         self._last_stall_alarm_at = 0.0
         self._confirm_logged = False
+        # When the subscription set was last re-derived (see
+        # _refresh_subscriptions): _run re-derives before a
+        # reconnect when this is stale, so a stall cannot freeze
+        # the set at its startup mints. Stamped at construction
+        # so the first (re)connect never runs curve checks first
+        # (the Dec 4 fix: connect first, derive after).
+        self._last_derive_at = self._time()
+        # JSON-RPC id of the last getSlot liveness probe sent on
+        # the live socket (see _send_slot_probe): its response
+        # proves the server is alive even when no account has
+        # changed. None when no probe is outstanding.
+        self._slot_probe_req_id = None
         # mint -> last subscribe error (see _handle_message): a
         # subscribe the server rejected stays visible here instead
         # of sitting silently unconfirmed.
@@ -788,8 +816,13 @@ class HeliusStream:
     def _rpc_client(self):
         if self._rpc_factory is not None:
             return self._rpc_factory(self._config.rpc_url)
-        from .solana import SolanaRpcClient
-        return SolanaRpcClient(self._config.rpc_url)
+        # Same client the rest of the app uses: primary RPC with
+        # the configured fallback (publicnode on mainnet), so
+        # backfill, curve checks, pool lookups and the stale
+        # refresh survive a down Helius HTTP endpoint instead of
+        # dying with it. The bare SolanaRpcClient(url) this used
+        # to build had no fallback at all.
+        return rpc_client_for_config(self._config)
 
     def _curve_is_live(self, mint: str) -> bool:
         """True only when the mint's bonding curve exists, parses,
@@ -839,6 +872,10 @@ class HeliusStream:
             self._drop_mint(mint, "no longer held/watched", ws=ws)
         if ws is not None:
             self._resubscribe_unconfirmed(ws)
+        # The set was just re-derived (from wherever this was
+        # called): _run's bounded pre-reconnect re-derive keys off
+        # this stamp.
+        self._last_derive_at = self._time()
 
     def _resubscribe_unconfirmed(self, ws) -> None:
         """Re-send subscribes for desired mints that are neither
@@ -981,6 +1018,30 @@ class HeliusStream:
                         {"encoding": SUBSCRIBE_ENCODING,
                          "commitment": SUBSCRIBE_COMMITMENT}]}))
         self._pending_req[req_id] = ("curve", mint)
+
+    def _send_slot_probe(self, ws) -> None:
+        """One getSlot request on the live socket. Its JSON-RPC
+        response is a data frame, so it resets _last_message_at
+        when the server is alive — the only liveness signal the
+        standard Solana WS API offers (the 30s ping cannot do it:
+        websocket-client swallows pongs). A server that never
+        answers still trips the watchdog, correctly. No params:
+        getSlot with no config is always valid."""
+        req_id = self._next_req_id
+        self._next_req_id += 1
+        self._slot_probe_req_id = req_id
+        ws.send(json.dumps(
+            {"jsonrpc": "2.0", "id": req_id, "method": "getSlot"}))
+
+    def _desired_mints_summary(self) -> str:
+        """Compact desired-mint list for the watchdog warning:
+        first few mint prefixes plus how many more — counts alone
+        cannot tell "quiet holdings" from "server silence"."""
+        mints = sorted(set(self._subs) | set(self._pools))
+        shown = [m[:8] for m in mints[:5]]
+        if len(mints) > 5:
+            shown.append("+%d more" % (len(mints) - 5))
+        return ",".join(shown) if shown else "none"
 
     def _connect(self):
         url = self._wss_url()
@@ -1186,7 +1247,7 @@ class HeliusStream:
                     # (curve checks + pool lookups), then idle when
                     # there is still nothing to watch. The refresh
                     # happens ONLY here — once the set is known the
-                    # loop connects first and lets the 60s refresh
+                    # loop connects first and lets the 30s refresh
                     # inside _recv_loop add new mints, so a
                     # degraded RPC can no longer wedge the
                     # reconnect between the watchdog firing and the
@@ -1199,6 +1260,17 @@ class HeliusStream:
                         # Nothing to stream: idle until the set changes.
                         self._sleep(SUBSCRIPTION_REFRESH_SECONDS)
                         continue
+                if self._time() - self._last_derive_at > 60.0:
+                    # Bounded re-derive before reconnecting: the
+                    # in-loop refresh covers a live-but-silent
+                    # socket, but a socket that dies before its
+                    # first refresh would otherwise never pick up
+                    # mints that joined while it was down.
+                    # Throttled to once a minute and curve-checking
+                    # NEW mints only, so a degraded RPC cannot
+                    # wedge the reconnect (every RPC here is
+                    # bounded by the 10s client timeout).
+                    self._refresh_subscriptions()
                 ws = self._connect()
                 self._last_progress_at = self._time()
                 self._backfill()
@@ -1235,6 +1307,7 @@ class HeliusStream:
         self._connected_at = now
         next_ping_at = now + HEARTBEAT_SECONDS
         next_refresh_at = now + SUBSCRIPTION_REFRESH_SECONDS
+        next_slot_probe_at = now + SLOT_PROBE_SECONDS
         while not self._stop.is_set():
             try:
                 raw = ws.recv()
@@ -1262,20 +1335,38 @@ class HeliusStream:
                            len(self._pending_req),
                            self._confirmed_curve_count(),
                            self._confirmed_pool_count()))
+                if now >= next_refresh_at:
+                    # BEFORE the watchdog: at 30s this refresh is
+                    # guaranteed at least once per 45s watchdog
+                    # cycle, so a mint that joins the watched set
+                    # mid-stall gets subscribed on THIS socket
+                    # instead of waiting for a reconnect that never
+                    # adds it (Dec 6 stall: the 60s refresh sat
+                    # below the watchdog raise and could never run
+                    # while the socket was silent).
+                    self._refresh_subscriptions(ws)
+                    next_refresh_at = now + SUBSCRIPTION_REFRESH_SECONDS
+                if now >= next_slot_probe_at:
+                    # BEFORE the watchdog: a getSlot request whose
+                    # response is a data frame — it resets the
+                    # watchdog clock when the server is alive, so
+                    # "server alive, accounts quiet" no longer
+                    # looks like a dead socket. A server that never
+                    # answers still trips the watchdog below.
+                    self._send_slot_probe(ws)
+                    next_slot_probe_at = now + SLOT_PROBE_SECONDS
                 if now - self._last_message_at > \
                         WATCHDOG_SILENCE_SECONDS:
                     raise ConnectionError(
                         "no stream data for %.0fs "
                         "(%d/%d curve + %d/%d pool subscriptions "
-                        "confirmed)"
+                        "confirmed; desired: %s)"
                         % (WATCHDOG_SILENCE_SECONDS,
                            self._confirmed_curve_count(),
                            len(self._subs),
                            self._confirmed_pool_count(),
-                           len(self._pools)))
-                if now >= next_refresh_at:
-                    self._refresh_subscriptions(ws)
-                    next_refresh_at = now + SUBSCRIPTION_REFRESH_SECONDS
+                           len(self._pools),
+                           self._desired_mints_summary()))
                 continue
             except websocket.WebSocketConnectionClosedException as exc:
                 raise ConnectionError("socket closed: %s" % exc)
@@ -1304,6 +1395,14 @@ class HeliusStream:
             return
         result = msg.get("result")
         if isinstance(result, int):
+            if msg.get("id") == self._slot_probe_req_id:
+                # Liveness-probe reply: the server is alive even
+                # though no account has changed. The frame already
+                # reset the watchdog clock in _recv_loop.
+                self._slot_probe_req_id = None
+                log.info("[helius-stream] server alive (slot %d)",
+                         result)
+                return
             # Subscription confirmation: record which mint (and
             # which vault, for pool subscriptions) this id belongs
             # to.
@@ -1339,7 +1438,7 @@ class HeliusStream:
             if pending is not None:
                 # A subscribe the server rejected: say which mint
                 # and why. The mint stays desired but unconfirmed,
-                # so the 60s refresh re-sends it (see
+                # so the 30s refresh re-sends it (see
                 # _resubscribe_unconfirmed) and the confirm
                 # deadline fails the connection fast when nothing
                 # confirms at all — instead of sitting silently

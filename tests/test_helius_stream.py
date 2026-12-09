@@ -850,5 +850,244 @@ class TestStartHeliusStream(unittest.TestCase):
         self.assertFalse(stream._started)
 
 
+class ProbeAnsweringWS(FakeWS):
+    """Answers getSlot requests with their id, else behaves like
+    FakeWS — the server side of the liveness probe."""
+
+    def __init__(self, script):
+        super().__init__(script)
+        self._answered_probes = set()
+
+    def recv(self):
+        for raw in list(self.sent):
+            try:
+                msg = json.loads(raw)
+            except ValueError:
+                continue
+            if msg.get("method") == "getSlot" \
+                    and msg.get("id") not in self._answered_probes:
+                self._answered_probes.add(msg["id"])
+                return json.dumps({"jsonrpc": "2.0", "result": 123456,
+                                   "id": msg["id"]})
+        return super().recv()
+
+
+class TestStreamStallFix(unittest.TestCase):
+    """Dec 6 stall: the stream confirmed its subscribes and then
+    delivered nothing for hours, and a restart did not help —
+    after a restart it watched 1 held mint and never added more,
+    because the 60s in-loop refresh sat below the 45s watchdog
+    raise and could never run while the socket was silent."""
+
+    def setUp(self):
+        self.feed = LiveFeed()
+        self.feed.ingest("SOL", SOL_PRICE, "jupiter")
+        self.cfg = Config(env={"NETWORK": "mainnet",
+                               "HELIUS_API_KEY": "k",
+                               "SESSION_SECRET": "x", "ENCRYPTION_KEY": "y"})
+        self.created = []
+        self.scripts = []
+        self.stream = None
+
+    def tearDown(self):
+        if self.stream is not None:
+            try:
+                self.stream.stop()
+                thread = self.stream._thread
+                if thread is not None:
+                    thread.join(timeout=5)
+            except Exception:
+                pass
+
+    def _ws_factory(self, url, timeout=None):
+        ws = FakeWS(self.scripts.pop(0) if self.scripts else [])
+        self.created.append(ws)
+        return ws
+
+    def _answering_ws_factory(self, url, timeout=None):
+        ws = ProbeAnsweringWS(
+            self.scripts.pop(0) if self.scripts else [])
+        self.created.append(ws)
+        return ws
+
+    def _stream(self, rpc_factory):
+        stream = HeliusStream(
+            self.feed, self.cfg, ws_factory=self._ws_factory,
+            rpc_factory=rpc_factory)
+        self.stream = stream
+        return stream
+
+    def _wait_until(self, cond, timeout=10.0):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if cond():
+                return True
+            time.sleep(0.05)
+        return cond()
+
+    def _sent_subscribe_addrs(self, ws):
+        addrs = []
+        for raw in ws.sent:
+            msg = json.loads(raw)
+            if msg.get("method") == "accountSubscribe":
+                params = msg.get("params") or []
+                if params:
+                    addrs.append(params[0])
+        return addrs
+
+    def _sent_method(self, ws, method):
+        return [json.loads(s) for s in ws.sent
+                if json.loads(s).get("method") == method]
+
+    def test_silent_socket_refresh_subscribes_new_mint(self):
+        # Production constants on purpose: the Dec 6 bug was
+        # exactly the production pairing (45s watchdog, 60s
+        # refresh) — patching the watchdog to 3600s is what let
+        # it ship untested. The stream must subscribe a mint
+        # that joins the server-watched set mid-stall, on the
+        # SAME socket, without a restart or a reconnect.
+        from tradingbot.pumpfun import bonding_curve_pda
+        self.feed.subscribe_mint(GATE_MAINNET)
+        self.scripts = [
+            [("msg", _confirmation(1, 42)),
+             ("timeout", None)] + [("timeout", None)] * 5000,
+        ]
+        stream = self._stream(lambda url: FakeRpc(_live_curve()))
+        with mock.patch.object(streaming_mod,
+                               "RECONNECT_BASE_SECONDS", 0.01), \
+                mock.patch.object(streaming_mod,
+                                  "RECONNECT_MAX_SECONDS", 0.02), \
+                mock.patch.object(streaming_mod,
+                                  "SUBSCRIBE_CONFIRM_SECONDS", 3600.0):
+            stream.start()
+            self.assertTrue(self._wait_until(
+                lambda: GATE_MAINNET in stream._mint_sub_id,
+                timeout=10),
+                "first socket never confirmed its subscribe")
+            # A new coin joins the Trenches candidates mid-stall.
+            self.feed.set_server_watched({GATE_DEVNET})
+            devnet_curve = bonding_curve_pda(GATE_DEVNET)[0]
+            self.assertTrue(self._wait_until(
+                lambda: devnet_curve in self._sent_subscribe_addrs(
+                    self.created[0]),
+                timeout=40),
+                "silent socket never subscribed the new mint")
+            self.assertEqual(len(self.created), 1,
+                             "refresh needed a reconnect to add the "
+                             "mint — the stall fix did not hold")
+
+    def test_watchdog_warning_names_desired_mints(self):
+        # The Dec 6 logs showed only counts ("1/1 curve") —
+        # counts cannot tell "quiet holdings" from "server
+        # silence". The watchdog warning must name the desired
+        # mints.
+        self.feed.subscribe_mint(GATE_MAINNET)
+        self.scripts = [
+            [("msg", _confirmation(1, 42)),
+             ("timeout", None)] + [("timeout", None)] * 500,
+        ]
+        stream = self._stream(lambda url: FakeRpc(_live_curve()))
+        with mock.patch.object(streaming_mod,
+                               "RECONNECT_BASE_SECONDS", 0.01), \
+                mock.patch.object(streaming_mod,
+                                  "RECONNECT_MAX_SECONDS", 0.02), \
+                mock.patch.object(streaming_mod,
+                                  "WATCHDOG_SILENCE_SECONDS", 0.2), \
+                mock.patch.object(streaming_mod,
+                                  "SUBSCRIPTION_REFRESH_SECONDS",
+                                  3600.0), \
+                mock.patch.object(streaming_mod,
+                                  "SUBSCRIBE_CONFIRM_SECONDS", 3600.0):
+            with self.assertLogs("tradingbot.streaming",
+                                 level="WARNING") as logs:
+                stream.start()
+                self.assertTrue(self._wait_until(
+                    lambda: len(self.created) >= 2, timeout=10),
+                    "watchdog never fired on the silent socket")
+            warning = [line for line in logs.output
+                       if "no stream data" in line]
+            self.assertTrue(warning, "no watchdog warning logged")
+            self.assertIn(GATE_MAINNET[:8], warning[0])
+
+    def test_slot_probe_holds_watchdog_when_server_answers(self):
+        # A live server that answers getSlot must keep the socket
+        # alive even when no account changes — the probe response
+        # is a data frame, so it resets the watchdog clock.
+        self.feed.subscribe_mint(GATE_MAINNET)
+        self.scripts = [
+            [("msg", _confirmation(1, 42)),
+             ("timeout", None)] + [("timeout", None)] * 500,
+        ]
+        self._ws_factory = self._answering_ws_factory
+        stream = self._stream(lambda url: FakeRpc(_live_curve()))
+        with mock.patch.object(streaming_mod,
+                               "RECONNECT_BASE_SECONDS", 0.01), \
+                mock.patch.object(streaming_mod,
+                                  "RECONNECT_MAX_SECONDS", 0.02), \
+                mock.patch.object(streaming_mod,
+                                  "WATCHDOG_SILENCE_SECONDS", 0.5), \
+                mock.patch.object(streaming_mod,
+                                  "SLOT_PROBE_SECONDS", 0.2), \
+                mock.patch.object(streaming_mod,
+                                  "SUBSCRIPTION_REFRESH_SECONDS",
+                                  3600.0), \
+                mock.patch.object(streaming_mod,
+                                  "SUBSCRIBE_CONFIRM_SECONDS", 3600.0):
+            stream.start()
+            self.assertTrue(self._wait_until(
+                lambda: self._sent_method(self.created[0], "getSlot"),
+                timeout=5), "no liveness probe was sent")
+            time.sleep(2.0)
+            self.assertEqual(len(self.created), 1,
+                             "watchdog fired even though the server "
+                             "answered the liveness probe")
+
+    def test_slot_probe_does_not_hold_watchdog_when_server_silent(self):
+        # The probe itself must not reset the watchdog — only its
+        # ANSWER does. A server that never answers still trips the
+        # watchdog, correctly.
+        self.feed.subscribe_mint(GATE_MAINNET)
+        self.scripts = [
+            [("msg", _confirmation(1, 42)),
+             ("timeout", None)] + [("timeout", None)] * 500,
+        ]
+        stream = self._stream(lambda url: FakeRpc(_live_curve()))
+        with mock.patch.object(streaming_mod,
+                               "RECONNECT_BASE_SECONDS", 0.01), \
+                mock.patch.object(streaming_mod,
+                                  "RECONNECT_MAX_SECONDS", 0.02), \
+                mock.patch.object(streaming_mod,
+                                  "WATCHDOG_SILENCE_SECONDS", 0.5), \
+                mock.patch.object(streaming_mod,
+                                  "SLOT_PROBE_SECONDS", 0.2), \
+                mock.patch.object(streaming_mod,
+                                  "SUBSCRIPTION_REFRESH_SECONDS",
+                                  3600.0), \
+                mock.patch.object(streaming_mod,
+                                  "SUBSCRIBE_CONFIRM_SECONDS", 3600.0):
+            stream.start()
+            self.assertTrue(self._wait_until(
+                lambda: len(self.created) >= 2, timeout=10),
+                "watchdog never fired on the unanswering socket")
+            self.assertTrue(
+                self._sent_method(self.created[0], "getSlot"),
+                "no liveness probe was sent before the watchdog "
+                "fired")
+
+    def test_stream_rpc_client_has_fallback(self):
+        # The stream's RPC client used to be a bare
+        # SolanaRpcClient(url) with no fallback: a down Helius
+        # HTTP endpoint killed backfill, curve checks and the
+        # stale refresh with it. It must now carry the configured
+        # fallback like every other trading read.
+        stream = HeliusStream(self.feed, self.cfg,
+                              rpc_factory=None)
+        self.stream = stream
+        client = stream._rpc_client()
+        self.assertEqual(
+            getattr(client, "fallback_rpc_url", None),
+            "https://solana-rpc.publicnode.com")
+
+
 if __name__ == "__main__":
     unittest.main()

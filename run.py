@@ -1,11 +1,19 @@
 """Entry point: python run.py (Railway start command)."""
 
+import logging
 import os
 
 from tradingbot import create_app
 from tradingbot.config import Config
 
 if __name__ == "__main__":
+    # Railway only shows WARNING and above without this — every
+    # log.info line (connect attempts, subscription
+    # confirmations, refreshes, liveness probes) was invisible,
+    # which is why the Dec 6 stall was undiagnosable from the
+    # logs. INFO here so the stream's own diagnostics reach
+    # Railway.
+    logging.basicConfig(level=logging.INFO)
     cfg = Config()
     cfg.require_secrets()
     app = create_app(cfg)
