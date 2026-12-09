@@ -618,12 +618,15 @@ class TestStreamReconnectFix(unittest.TestCase):
         # backfill's re-read of the old price.
         b_price = (30_000_000_000 / 1_000_000_000_000_000) \
             * 1e-3 * SOL_PRICE
+        # Request id 3 on connection 2: connection 1 sent ids 1
+        # (account) + 2 (slot), so connection 2's accountSubscribe
+        # is id 3.
         self.scripts = [
             [("msg", _confirmation(1, 42)),
              ("msg", _notification(42, 100, _curve_b64(
                  1_073_000_000_000_000, 30_000_000_000))),
              ("timeout", None)] + [("timeout", None)] * 40,
-            [("msg", _confirmation(2, 43)),
+            [("msg", _confirmation(3, 43)),
              ("msg", _notification(43, 200, _curve_b64(
                  1_000_000_000_000_000, 30_000_000_000))),
              ("timeout", None)] + [("timeout", None)] * 40,
@@ -661,7 +664,9 @@ class TestStreamReconnectFix(unittest.TestCase):
         # fail it fast instead.
         self.scripts = [
             [("timeout", None)] * 200,
-            [("msg", _confirmation(2, 43)),
+            # Request id 3: connection 1 sent ids 1 (account) +
+            # 2 (slot), so connection 2's accountSubscribe is 3.
+            [("msg", _confirmation(3, 43)),
              ("msg", _notification(43, 200, _curve_b64(
                  1_073_000_000_000_000, 30_000_000_000))),
              ("timeout", None)] + [("timeout", None)] * 40,
@@ -732,7 +737,9 @@ class TestStreamReconnectFix(unittest.TestCase):
         self.scripts = [
             [("raise", websocket.WebSocketConnectionClosedException(
                 "dropped"))],
-            [("msg", _confirmation(2, 43)),
+            # Request id 3: connection 1 sent ids 1 (account) +
+            # 2 (slot), so connection 2's accountSubscribe is 3.
+            [("msg", _confirmation(3, 43)),
              ("msg", _notification(43, 200, _curve_b64(
                  1_073_000_000_000_000, 30_000_000_000))),
              ("timeout", None)] + [("timeout", None)] * 40,
@@ -850,13 +857,20 @@ class TestStartHeliusStream(unittest.TestCase):
         self.assertFalse(stream._started)
 
 
-class ProbeAnsweringWS(FakeWS):
-    """Answers getSlot requests with their id, else behaves like
-    FakeWS — the server side of the liveness probe."""
+class SlotNotifyingWS(FakeWS):
+    """Answers slotSubscribe requests with a subscription id and,
+    when notify=True, delivers slotNotification frames — the
+    server side of the slot-subscribe liveness signal. Helius's
+    WSS serves subscriptions only, so a getSlot request is never
+    answered here, exactly as Helius does (-32601)."""
 
-    def __init__(self, script):
+    SLOT_SUB_ID = 99
+
+    def __init__(self, script, notify=True):
         super().__init__(script)
-        self._answered_probes = set()
+        self._slot_sub_answered = False
+        self._notify = notify
+        self._slot = 123456
 
     def recv(self):
         for raw in list(self.sent):
@@ -864,11 +878,24 @@ class ProbeAnsweringWS(FakeWS):
                 msg = json.loads(raw)
             except ValueError:
                 continue
-            if msg.get("method") == "getSlot" \
-                    and msg.get("id") not in self._answered_probes:
-                self._answered_probes.add(msg["id"])
-                return json.dumps({"jsonrpc": "2.0", "result": 123456,
+            if msg.get("method") == "slotSubscribe" \
+                    and not self._slot_sub_answered:
+                self._slot_sub_answered = True
+                return json.dumps({"jsonrpc": "2.0",
+                                   "result": self.SLOT_SUB_ID,
                                    "id": msg["id"]})
+        if self._slot_sub_answered and self._notify:
+            # Notifications flow ~every 400ms in production; a
+            # 10ms cadence here holds a 0.5s watchdog without
+            # busy-spinning the recv loop.
+            time.sleep(0.01)
+            self._slot += 1
+            return json.dumps({
+                "jsonrpc": "2.0", "method": "slotNotification",
+                "params": {"result": {"parent": self._slot - 1,
+                                      "root": self._slot - 100,
+                                      "slot": self._slot},
+                           "subscription": self.SLOT_SUB_ID}})
         return super().recv()
 
 
@@ -904,9 +931,18 @@ class TestStreamStallFix(unittest.TestCase):
         self.created.append(ws)
         return ws
 
-    def _answering_ws_factory(self, url, timeout=None):
-        ws = ProbeAnsweringWS(
-            self.scripts.pop(0) if self.scripts else [])
+    def _slot_notifying_ws_factory(self, url, timeout=None):
+        ws = SlotNotifyingWS(
+            self.scripts.pop(0) if self.scripts else [],
+            notify=True)
+        self.created.append(ws)
+        return ws
+
+    def _slot_silent_ws_factory(self, url, timeout=None):
+        # Confirms the slotSubscribe, then never notifies.
+        ws = SlotNotifyingWS(
+            self.scripts.pop(0) if self.scripts else [],
+            notify=False)
         self.created.append(ws)
         return ws
 
@@ -1009,16 +1045,22 @@ class TestStreamStallFix(unittest.TestCase):
             self.assertTrue(warning, "no watchdog warning logged")
             self.assertIn(GATE_MAINNET[:8], warning[0])
 
-    def test_slot_probe_holds_watchdog_when_server_answers(self):
-        # A live server that answers getSlot must keep the socket
-        # alive even when no account changes — the probe response
-        # is a data frame, so it resets the watchdog clock.
+    def test_slot_subscribe_holds_watchdog_when_server_notifies(self):
+        # Helius's WSS serves subscriptions only: the liveness
+        # signal is a slotSubscribe whose slotNotifications arrive
+        # ~every 400ms. A server that notifies must keep the
+        # socket alive even when no account changes — each
+        # notification is a data frame, so it resets the watchdog
+        # clock. (The v2 getSlot probe this replaces was answered
+        # -32601 by Helius, and every error frame ALSO reset the
+        # clock — masking a dead socket instead of proving
+        # liveness.)
         self.feed.subscribe_mint(GATE_MAINNET)
         self.scripts = [
             [("msg", _confirmation(1, 42)),
              ("timeout", None)] + [("timeout", None)] * 500,
         ]
-        self._ws_factory = self._answering_ws_factory
+        self._ws_factory = self._slot_notifying_ws_factory
         stream = self._stream(lambda url: FakeRpc(_live_curve()))
         with mock.patch.object(streaming_mod,
                                "RECONNECT_BASE_SECONDS", 0.01), \
@@ -1026,8 +1068,6 @@ class TestStreamStallFix(unittest.TestCase):
                                   "RECONNECT_MAX_SECONDS", 0.02), \
                 mock.patch.object(streaming_mod,
                                   "WATCHDOG_SILENCE_SECONDS", 0.5), \
-                mock.patch.object(streaming_mod,
-                                  "SLOT_PROBE_SECONDS", 0.2), \
                 mock.patch.object(streaming_mod,
                                   "SUBSCRIPTION_REFRESH_SECONDS",
                                   3600.0), \
@@ -1035,22 +1075,28 @@ class TestStreamStallFix(unittest.TestCase):
                                   "SUBSCRIBE_CONFIRM_SECONDS", 3600.0):
             stream.start()
             self.assertTrue(self._wait_until(
-                lambda: self._sent_method(self.created[0], "getSlot"),
-                timeout=5), "no liveness probe was sent")
+                lambda: self._sent_method(self.created[0],
+                                          "slotSubscribe"),
+                timeout=5), "no slot subscription was sent")
+            self.assertFalse(
+                self._sent_method(self.created[0], "getSlot"),
+                "getSlot was sent — Helius answers it -32601")
             time.sleep(2.0)
             self.assertEqual(len(self.created), 1,
                              "watchdog fired even though the server "
-                             "answered the liveness probe")
+                             "sent slot notifications")
 
-    def test_slot_probe_does_not_hold_watchdog_when_server_silent(self):
-        # The probe itself must not reset the watchdog — only its
-        # ANSWER does. A server that never answers still trips the
+    def test_slot_subscribe_does_not_hold_watchdog_when_server_silent(self):
+        # The subscription itself must not reset the watchdog —
+        # only its NOTIFICATIONS do. A server that confirms the
+        # slotSubscribe but never notifies still trips the
         # watchdog, correctly.
         self.feed.subscribe_mint(GATE_MAINNET)
         self.scripts = [
             [("msg", _confirmation(1, 42)),
              ("timeout", None)] + [("timeout", None)] * 500,
         ]
+        self._ws_factory = self._slot_silent_ws_factory
         stream = self._stream(lambda url: FakeRpc(_live_curve()))
         with mock.patch.object(streaming_mod,
                                "RECONNECT_BASE_SECONDS", 0.01), \
@@ -1058,8 +1104,6 @@ class TestStreamStallFix(unittest.TestCase):
                                   "RECONNECT_MAX_SECONDS", 0.02), \
                 mock.patch.object(streaming_mod,
                                   "WATCHDOG_SILENCE_SECONDS", 0.5), \
-                mock.patch.object(streaming_mod,
-                                  "SLOT_PROBE_SECONDS", 0.2), \
                 mock.patch.object(streaming_mod,
                                   "SUBSCRIPTION_REFRESH_SECONDS",
                                   3600.0), \
@@ -1068,11 +1112,14 @@ class TestStreamStallFix(unittest.TestCase):
             stream.start()
             self.assertTrue(self._wait_until(
                 lambda: len(self.created) >= 2, timeout=10),
-                "watchdog never fired on the unanswering socket")
+                "watchdog never fired on the silent socket")
             self.assertTrue(
-                self._sent_method(self.created[0], "getSlot"),
-                "no liveness probe was sent before the watchdog "
+                self._sent_method(self.created[0], "slotSubscribe"),
+                "no slot subscription was sent before the watchdog "
                 "fired")
+            self.assertFalse(
+                self._sent_method(self.created[0], "getSlot"),
+                "getSlot was sent — Helius answers it -32601")
 
     def test_stream_rpc_client_has_fallback(self):
         # The stream's RPC client used to be a bare

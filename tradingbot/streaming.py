@@ -180,15 +180,19 @@ RECONNECT_MAX_SECONDS = 60.0
 # the Trenches coins (Dec 6 stall). At 30s a refresh is
 # guaranteed at least once per watchdog cycle.
 SUBSCRIPTION_REFRESH_SECONDS = 30.0
-# Server-liveness probe (see _send_slot_probe): a getSlot request
-# over the live socket. Its JSON-RPC response is a data frame, so
-# it resets the watchdog clock when the server is alive — which
-# separates "server alive, accounts quiet" from "server dead"
-# (the 30s ping cannot do this: websocket-client swallows pongs).
-# Same constraint as the refresh: MUST stay below
-# WATCHDOG_SILENCE_SECONDS, or the probe can never fire before
-# the watchdog kills a silent socket.
-SLOT_PROBE_SECONDS = 30.0
+# Server-liveness signal: a slotSubscribe subscription, made
+# once per connection (see _send_slot_subscribe). Slot
+# notifications arrive ~every 400ms, and each is a data frame,
+# so it resets the watchdog clock when the server is alive —
+# which separates "server alive, accounts quiet" from "server
+# dead" (the 30s ping cannot do this: websocket-client swallows
+# pongs). Helius's WSS (LaserStream) serves subscriptions only:
+# a getSlot request is answered -32601 "Method not found", and
+# every such error frame ALSO resets the watchdog clock, so a
+# getSlot probe masks a dead socket instead of proving liveness
+# (Dec 9 stall: 141 -32601 lines, zero watchdog warnings, and a
+# restart could not fix it). No timer is needed: notifications
+# flow on their own once subscribed.
 # Stale-tick refresh: a subscribed mint whose feed tick is stale
 # (or missing) is re-read from the chain at most this often, so
 # "no data" is brief without hammering the RPC.
@@ -611,11 +615,14 @@ class HeliusStream:
         # so the first (re)connect never runs curve checks first
         # (the Dec 4 fix: connect first, derive after).
         self._last_derive_at = self._time()
-        # JSON-RPC id of the last getSlot liveness probe sent on
-        # the live socket (see _send_slot_probe): its response
-        # proves the server is alive even when no account has
-        # changed. None when no probe is outstanding.
-        self._slot_probe_req_id = None
+        # JSON-RPC id of the slotSubscribe liveness subscription
+        # sent on the live socket (see _send_slot_subscribe), and
+        # the subscription id Helius confirmed for it. Both are
+        # per-connection state, reset in _connect. _slot_sub_req_id
+        # is None when no slot subscription is outstanding;
+        # _slot_sub_id is None until Helius confirms it.
+        self._slot_sub_req_id = None
+        self._slot_sub_id = None
         # mint -> last subscribe error (see _handle_message): a
         # subscribe the server rejected stays visible here instead
         # of sitting silently unconfirmed.
@@ -1019,19 +1026,23 @@ class HeliusStream:
                          "commitment": SUBSCRIBE_COMMITMENT}]}))
         self._pending_req[req_id] = ("curve", mint)
 
-    def _send_slot_probe(self, ws) -> None:
-        """One getSlot request on the live socket. Its JSON-RPC
-        response is a data frame, so it resets _last_message_at
-        when the server is alive — the only liveness signal the
-        standard Solana WS API offers (the 30s ping cannot do it:
-        websocket-client swallows pongs). A server that never
-        answers still trips the watchdog, correctly. No params:
-        getSlot with no config is always valid."""
+    def _send_slot_subscribe(self, ws) -> None:
+        """Subscribe to slot notifications on the live socket —
+        the liveness signal. Each slotNotification is a data
+        frame, so it resets _last_message_at when the server is
+        alive, separating "server alive, accounts quiet" from
+        "server dead" (the 30s ping cannot do this:
+        websocket-client swallows pongs). Helius's WSS serves
+        subscriptions only, so slotSubscribe is used instead of
+        a getSlot request, which Helius answers -32601 "Method
+        not found" (Dec 9 stall). No params: slotSubscribe takes
+        none."""
         req_id = self._next_req_id
         self._next_req_id += 1
-        self._slot_probe_req_id = req_id
+        self._slot_sub_req_id = req_id
         ws.send(json.dumps(
-            {"jsonrpc": "2.0", "id": req_id, "method": "getSlot"}))
+            {"jsonrpc": "2.0", "id": req_id,
+             "method": "slotSubscribe"}))
 
     def _desired_mints_summary(self) -> str:
         """Compact desired-mint list for the watchdog warning:
@@ -1055,10 +1066,18 @@ class HeliusStream:
         self._vault_sub_id = {}
         self._mint_vault_sub_id = {}
         self._confirm_logged = False
+        self._slot_sub_req_id = None
+        self._slot_sub_id = None
         for mint in sorted(self._subs):
             self._send_subscribe(ws, mint)
         for mint in sorted(self._pools):
             self._send_subscribe_pool(ws, mint)
+        # Liveness signal, once per connection (see
+        # _send_slot_subscribe): sent even when there are no
+        # account subscribes — a socket with nothing to watch
+        # still needs a liveness signal, or a quiet empty socket
+        # trips the watchdog every 45s and churns reconnects.
+        self._send_slot_subscribe(ws)
         self._last_message_at = self._time()
         log.info("[helius-stream] connected (%d curve + %d pool "
                  "subscriptions)",
@@ -1307,7 +1326,6 @@ class HeliusStream:
         self._connected_at = now
         next_ping_at = now + HEARTBEAT_SECONDS
         next_refresh_at = now + SUBSCRIPTION_REFRESH_SECONDS
-        next_slot_probe_at = now + SLOT_PROBE_SECONDS
         while not self._stop.is_set():
             try:
                 raw = ws.recv()
@@ -1346,15 +1364,6 @@ class HeliusStream:
                     # while the socket was silent).
                     self._refresh_subscriptions(ws)
                     next_refresh_at = now + SUBSCRIPTION_REFRESH_SECONDS
-                if now >= next_slot_probe_at:
-                    # BEFORE the watchdog: a getSlot request whose
-                    # response is a data frame — it resets the
-                    # watchdog clock when the server is alive, so
-                    # "server alive, accounts quiet" no longer
-                    # looks like a dead socket. A server that never
-                    # answers still trips the watchdog below.
-                    self._send_slot_probe(ws)
-                    next_slot_probe_at = now + SLOT_PROBE_SECONDS
                 if now - self._last_message_at > \
                         WATCHDOG_SILENCE_SECONDS:
                     raise ConnectionError(
@@ -1393,15 +1402,21 @@ class HeliusStream:
             self._handle_account_notification(
                 msg.get("params") or {}, now=now)
             return
+        if msg.get("method") == "slotNotification":
+            # Liveness signal (see _send_slot_subscribe): the
+            # frame already reset the watchdog clock in
+            # _recv_loop. The slot itself carries no price —
+            # ignore it.
+            return
         result = msg.get("result")
         if isinstance(result, int):
-            if msg.get("id") == self._slot_probe_req_id:
-                # Liveness-probe reply: the server is alive even
-                # though no account has changed. The frame already
-                # reset the watchdog clock in _recv_loop.
-                self._slot_probe_req_id = None
-                log.info("[helius-stream] server alive (slot %d)",
-                         result)
+            if msg.get("id") == self._slot_sub_req_id:
+                # Slot-subscription confirmation: the liveness
+                # signal is live on this socket.
+                self._slot_sub_id = result
+                self._slot_sub_req_id = None
+                log.info("[helius-stream] slot subscription "
+                         "confirmed (%d)", result)
                 return
             # Subscription confirmation: record which mint (and
             # which vault, for pool subscriptions) this id belongs
@@ -1447,6 +1462,15 @@ class HeliusStream:
                 self._subscribe_errors[mint] = str(err)
                 log.warning("[helius-stream] subscribe rejected for "
                             "%s: %s", mint, err)
+            elif msg.get("id") == self._slot_sub_req_id:
+                # The liveness slot subscription was rejected:
+                # this socket has no liveness signal — the
+                # watchdog will fire on silence and _run
+                # reconnects (and re-sends the subscribe). Log it
+                # distinctly, never as a bare error.
+                self._slot_sub_req_id = None
+                log.warning("[helius-stream] slot subscribe "
+                            "rejected: %s", err)
             else:
                 log.warning("[helius-stream] error message: %s", err)
 
