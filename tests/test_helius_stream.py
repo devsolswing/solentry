@@ -115,6 +115,11 @@ class FakeRpc:
     def get_multiple_accounts(self, pubkeys):
         return {p: self.get_account_info(p) for p in pubkeys}
 
+    def get_program_accounts(self, program_id, filters=None):
+        # No pools by default: a graduated mint finds nothing on
+        # either venue unless the test overrides this.
+        return []
+
 
 class FakeWS:
     """Scripted websocket-client stand-in. Each recv() pops the
@@ -1134,6 +1139,361 @@ class TestStreamStallFix(unittest.TestCase):
         self.assertEqual(
             getattr(client, "fallback_rpc_url", None),
             "https://solana-rpc.publicnode.com")
+
+
+class TestPumpSwapPool(unittest.TestCase):
+    """Dec 9 stall, cause 1: graduated coins were unpriceable
+    because the pool path was Raydium-only, while pump.fun
+    graduations go to PumpSwap since Mar 20, 2025. The PumpSwap
+    layout below is the live-verified one (pool account 301
+    bytes, discriminator [241, 154, 109, 4, 17, 177, 109, 188],
+    base_mint at 43, quote_mint at 75 == WSOL, vaults at 139/171
+    — checked against the public RPC for HJxaaQ/GeUnGP/9p3gyC,
+    whose vault balances price out)."""
+
+    def _pool_bytes(self, base_mint=GATE_MAINNET, quote_mint=None,
+                    base_vault=None, quote_vault=None,
+                    discriminator=None):
+        from tradingbot.solana import base58_decode, base58_encode
+        from tradingbot.streaming import WSOL_MINT
+        quote_mint = quote_mint or WSOL_MINT
+        base_vault = base_vault or base58_encode(bytes(range(1, 33)))
+        quote_vault = quote_vault or base58_encode(bytes(range(33, 65)))
+        data = bytearray(301)
+        data[0:8] = bytes(discriminator if discriminator is not None
+                          else [241, 154, 109, 4, 17, 177, 109, 188])
+        data[8] = 255  # pool_bump
+        data[9:11] = (0).to_bytes(2, "little")  # index
+        data[11:43] = base58_decode(base58_encode(bytes(range(65, 97))))
+        data[43:75] = base58_decode(base_mint)
+        data[75:107] = base58_decode(quote_mint)
+        data[107:139] = base58_decode(base58_encode(bytes(range(97, 129))))
+        data[139:171] = base58_decode(base_vault)
+        data[171:203] = base58_decode(quote_vault)
+        data[203:211] = (1000).to_bytes(8, "little")  # lp_supply
+        return bytes(data)
+
+    def _pool_entry(self, **kw):
+        return {"pubkey": "pooladdr1111111111111111111111111111111",
+                "account": {"data": self._pool_bytes(**kw),
+                            "lamports": 1000, "owner": "pump"}}
+
+    def test_parser_extracts_pumpswap_vaults(self):
+        from tradingbot.solana import base58_encode
+        from tradingbot.streaming import _parse_pumpswap_pool_accounts
+        pool = _parse_pumpswap_pool_accounts(
+            [self._pool_entry()], GATE_MAINNET)
+        self.assertIsNotNone(pool)
+        self.assertEqual(pool["base_vault"],
+                         base58_encode(bytes(range(1, 33))))
+        self.assertEqual(pool["quote_vault"],
+                         base58_encode(bytes(range(33, 65))))
+
+    def test_parser_rejects_wrong_discriminator(self):
+        from tradingbot.streaming import _parse_pumpswap_pool_accounts
+        pool = _parse_pumpswap_pool_accounts(
+            [self._pool_entry(discriminator=[0] * 8)], GATE_MAINNET)
+        self.assertIsNone(pool)
+
+    def test_parser_rejects_non_wsol_quote(self):
+        from tradingbot.streaming import _parse_pumpswap_pool_accounts
+        pool = _parse_pumpswap_pool_accounts(
+            [self._pool_entry(quote_mint=GATE_DEVNET)], GATE_MAINNET)
+        self.assertIsNone(pool)
+
+    def test_parser_rejects_other_base_mint(self):
+        from tradingbot.streaming import _parse_pumpswap_pool_accounts
+        pool = _parse_pumpswap_pool_accounts(
+            [self._pool_entry()], GATE_DEVNET)
+        self.assertIsNone(pool)
+
+    def test_find_pool_falls_back_to_pumpswap(self):
+        # Raydium finds nothing; PumpSwap has the pool. The
+        # stream must end up pool-subscribed, not "no price".
+        from tradingbot.streaming import (
+            PUMPSWAP_AMM_PROGRAM, RAYDIUM_AMM_PROGRAM, WSOL_MINT)
+
+        def mint_data(decimals):
+            data = bytearray(82)
+            data[44] = decimals
+            return bytes(data)
+
+        class PoolRpc(FakeRpc):
+            def __init__(self, test):
+                super().__init__(curve_bytes=None)
+                self._test = test
+
+            def get_program_accounts(self, program_id,
+                                     filters=None):
+                if program_id == PUMPSWAP_AMM_PROGRAM:
+                    return [self._test._pool_entry()]
+                return []
+
+            def get_multiple_accounts(self, pubkeys):
+                out = {}
+                for p in pubkeys:
+                    dec = 6 if p == GATE_MAINNET else 9
+                    out[p] = {"data": mint_data(dec), "lamports": 1,
+                              "executable": False, "owner": "token"}
+                return out
+
+        feed = LiveFeed()
+        cfg = Config(env={"NETWORK": "mainnet", "HELIUS_API_KEY": "k",
+                          "SESSION_SECRET": "x", "ENCRYPTION_KEY": "y"})
+        stream = HeliusStream(
+            feed, cfg, rpc_factory=lambda url: PoolRpc(self))
+        feed.subscribe_mint(GATE_MAINNET)
+        ws = FakeWS([])
+        stream._refresh_subscriptions(ws)
+        self.assertIn(GATE_MAINNET, stream._pools)
+        pool = stream._pools[GATE_MAINNET]
+        self.assertEqual(pool["base_decimals"], 6)
+        self.assertEqual(pool["quote_decimals"], 9)
+        subs = [json.loads(s) for s in ws.sent
+                if json.loads(s).get("method") == "accountSubscribe"]
+        self.assertEqual(len(subs), 2)  # base + quote vault
+        self.assertEqual({s["params"][0] for s in subs},
+                         {pool["base_vault"], pool["quote_vault"]})
+
+
+class TestAccountDataWatchdog(unittest.TestCase):
+    """Dec 9 stall, cause 2: slot notifications reset the 45s
+    socket watchdog on every frame, so a socket that delivers no
+    account data at all never trips it. The feed must watch
+    account-data freshness separately: a subscribed set with no
+    account data for ACCOUNT_DATA_SILENCE_SECONDS fails the
+    connection (reconnect + backfill + resubscribe)."""
+
+    def setUp(self):
+        self.feed = LiveFeed()
+        self.feed.ingest("SOL", SOL_PRICE, "jupiter")
+        self.cfg = Config(env={"NETWORK": "mainnet",
+                               "HELIUS_API_KEY": "k",
+                               "SESSION_SECRET": "x", "ENCRYPTION_KEY": "y"})
+        self.created = []
+        self.scripts = []
+        self.stream = None
+
+    def tearDown(self):
+        if self.stream is not None:
+            try:
+                self.stream.stop()
+                thread = self.stream._thread
+                if thread is not None:
+                    thread.join(timeout=5)
+            except Exception:
+                pass
+
+    def _slot_notifying_ws_factory(self, url, timeout=None):
+        ws = SlotNotifyingWS(
+            self.scripts.pop(0) if self.scripts else [],
+            notify=True)
+        self.created.append(ws)
+        return ws
+
+    def _stream(self, rpc_factory):
+        stream = HeliusStream(
+            self.feed, self.cfg,
+            ws_factory=self._slot_notifying_ws_factory,
+            rpc_factory=rpc_factory)
+        self.stream = stream
+        return stream
+
+    def _wait_until(self, cond, timeout=10.0):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if cond():
+                return True
+            time.sleep(0.05)
+        return cond()
+
+    def _patched(self, stream):
+        return mock.patch.object(
+            streaming_mod, "RECONNECT_BASE_SECONDS", 0.01), \
+            mock.patch.object(
+                streaming_mod, "RECONNECT_MAX_SECONDS", 0.02), \
+            mock.patch.object(
+                streaming_mod, "WATCHDOG_SILENCE_SECONDS", 3600.0), \
+            mock.patch.object(
+                streaming_mod, "SUBSCRIPTION_REFRESH_SECONDS", 3600.0), \
+            mock.patch.object(
+                streaming_mod, "STALE_REFRESH_SECONDS", 3600.0), \
+            mock.patch.object(
+                streaming_mod, "SUBSCRIBE_CONFIRM_SECONDS", 3600.0)
+
+    def test_slot_notifications_alone_do_not_hold_the_feed(self):
+        # The Dec 9 dead state, replayed: the socket confirms
+        # its subscribes and notifies slots forever, but no
+        # account data ever arrives. The old code sat in that
+        # state for 50 minutes with zero alarms; the feed
+        # watchdog must fail the connection instead.
+        self.feed.subscribe_mint(GATE_MAINNET)
+        self.scripts = [
+            [("msg", _confirmation(1, 42)),
+             ("timeout", None)] + [("timeout", None)] * 500,
+        ]
+        stream = self._stream(lambda url: FakeRpc(_live_curve()))
+        patches = self._patched(stream)
+        with mock.patch.object(streaming_mod,
+                               "ACCOUNT_DATA_SILENCE_SECONDS", 0.5), \
+                patches[0], patches[1], patches[2], patches[3], \
+                patches[4], patches[5]:
+            with self.assertLogs("tradingbot.streaming",
+                                 level="WARNING") as logs:
+                stream.start()
+                self.assertTrue(self._wait_until(
+                    lambda: len(self.created) >= 2, timeout=10),
+                    "feed watchdog never fired on a socket with "
+                    "slot notifications but no account data")
+            errors = [line for line in logs.output
+                      if "no account data" in line]
+            self.assertTrue(errors,
+                            "no 'no account data' error logged")
+
+    def test_account_notifications_hold_the_feed(self):
+        # The same socket, but account notifications keep
+        # arriving: the feed is alive and must NOT reconnect.
+        # (SlotNotifyingWS only sends slots, so this drives the
+        # loop with a scripted FakeWS instead.)
+        self.feed.subscribe_mint(GATE_MAINNET)
+        script = [("msg", _confirmation(1, 42))]
+        for i in range(200):
+            script.append(("msg", _notification(
+                42, 1000 + i,
+                _curve_b64(1_073_000_000_000_000,
+                           30_000_000_000))))
+            script.append(("timeout", None))
+        ws = FakeWS(script)
+        stream = HeliusStream(
+            self.feed, self.cfg,
+            ws_factory=lambda url, timeout=None: ws,
+            rpc_factory=lambda url: FakeRpc(_live_curve()))
+        self.stream = stream
+        with mock.patch.object(streaming_mod,
+                               "RECONNECT_BASE_SECONDS", 0.01), \
+                mock.patch.object(streaming_mod,
+                                  "RECONNECT_MAX_SECONDS", 0.02), \
+                mock.patch.object(streaming_mod,
+                                  "WATCHDOG_SILENCE_SECONDS", 3600.0), \
+                mock.patch.object(streaming_mod,
+                                  "SUBSCRIPTION_REFRESH_SECONDS",
+                                  3600.0), \
+                mock.patch.object(streaming_mod,
+                                  "STALE_REFRESH_SECONDS", 3600.0), \
+                mock.patch.object(streaming_mod,
+                                  "SUBSCRIBE_CONFIRM_SECONDS",
+                                  3600.0), \
+                mock.patch.object(streaming_mod,
+                                  "ACCOUNT_DATA_SILENCE_SECONDS",
+                                  0.5):
+            stream.start()
+            time.sleep(2.0)
+            self.assertEqual(stream._connect_attempt, 1,
+                             "feed watchdog fired even though "
+                             "account notifications kept arriving")
+
+    def test_empty_set_alarm_is_loud(self):
+        # Nothing addable at all (no curve, no pool anywhere):
+        # the stream idles without a socket, and must say so
+        # loudly instead of idling silently.
+        self.feed.subscribe_mint(GATE_MAINNET)
+        stream = HeliusStream(
+            self.feed, self.cfg,
+            ws_factory=lambda url, timeout=None: FakeWS([]),
+            rpc_factory=lambda url: FakeRpc(None))
+        self.stream = stream
+        with mock.patch.object(streaming_mod,
+                               "SUBSCRIPTION_REFRESH_SECONDS", 0.05), \
+                mock.patch.object(streaming_mod,
+                                  "EMPTY_SET_ALARM_SECONDS", 0.5):
+            with self.assertLogs("tradingbot.streaming",
+                                 level="ERROR") as logs:
+                stream.start()
+                time.sleep(0.5)
+                stream.stop()
+                stream._thread.join(timeout=5)
+            alarms = [line for line in logs.output
+                      if "no subscriptions" in line]
+            self.assertTrue(alarms,
+                            "empty subscription set never alarmed")
+
+
+class TestPoolLookupBackoff(unittest.TestCase):
+    """Dec 9 stall, cause 3a: the 30s refresh re-ran the heavy
+    getProgramAccounts scan for the same unaddable mints forever
+    (Helius answered -32600/-32603). A failed pool lookup is
+    backed off per mint; the cheap curve check still runs."""
+
+    def setUp(self):
+        self.feed = LiveFeed()
+        self.clock = [1000000.0]
+        cfg = Config(env={"NETWORK": "mainnet", "HELIUS_API_KEY": "k",
+                          "SESSION_SECRET": "x", "ENCRYPTION_KEY": "y"})
+        self.cfg = cfg
+
+    def test_failed_lookup_is_not_retried_inside_the_window(self):
+        class CountingRpc(FakeRpc):
+            def __init__(self):
+                super().__init__(curve_bytes=None)
+                self.lookups = 0
+
+            def get_program_accounts(self, program_id,
+                                     filters=None):
+                self.lookups += 1
+                return []
+
+        rpc = CountingRpc()
+        stream = HeliusStream(
+            self.feed, self.cfg,
+            rpc_factory=lambda url: rpc,
+            time_fn=lambda: self.clock[0])
+        self.feed.subscribe_mint(GATE_MAINNET)
+        ws = FakeWS([])
+        stream._refresh_subscriptions(ws)
+        # Raydium + PumpSwap attempted once each.
+        self.assertEqual(rpc.lookups, 2)
+        self.assertNotIn(GATE_MAINNET, stream._subs)
+        self.assertNotIn(GATE_MAINNET, stream._pools)
+        # Immediate retry: the pool lookup is backed off.
+        stream._refresh_subscriptions(ws)
+        self.assertEqual(rpc.lookups, 2)
+        # After the backoff expires it retries.
+        self.clock[0] += 301.0
+        stream._refresh_subscriptions(ws)
+        self.assertEqual(rpc.lookups, 4)
+
+
+class TestDropGuard(unittest.TestCase):
+    """Dec 9 stall, cause 3b (DIAGNOSIS §8D of the -32601
+    diagnosis): a failed held-mints DB read made the derive
+    return a set without held mints, and the drop pass then
+    unsubscribed them. A partial derive must never drop."""
+
+    def setUp(self):
+        self.feed = LiveFeed()
+        cfg = Config(env={"NETWORK": "mainnet", "HELIUS_API_KEY": "k",
+                          "SESSION_SECRET": "x", "ENCRYPTION_KEY": "y"})
+        self.stream = HeliusStream(
+            self.feed, cfg,
+            rpc_factory=lambda url: FakeRpc(_live_curve()))
+
+    def test_drop_pass_skipped_when_held_read_fails(self):
+        self.feed.subscribe_mint(GATE_MAINNET)
+        ws = FakeWS([])
+        self.stream._refresh_subscriptions(ws)
+        self.assertIn(GATE_MAINNET, self.stream._subs)
+        self.feed.unsubscribe_mint(GATE_MAINNET)
+        with mock.patch.object(
+                self.feed, "_held_mints_from_db",
+                side_effect=RuntimeError("db is locked")):
+            with self.assertLogs("tradingbot.streaming",
+                                 level="WARNING") as logs:
+                self.stream._refresh_subscriptions(ws)
+        self.assertIn(GATE_MAINNET, self.stream._subs,
+                      "held mint dropped on a failed derive")
+        skipped = [line for line in logs.output
+                   if "skipping drop pass" in line]
+        self.assertTrue(skipped, "skipped drop pass not logged")
 
 
 if __name__ == "__main__":

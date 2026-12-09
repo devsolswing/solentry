@@ -9,8 +9,10 @@ from the chain. Helius's free-tier WebSocket lets the app subscribe
 to a curve account and hear every state change (~1 per slot,
 ~400ms), then derive the price from the reserves — ground truth,
 no intermediary price to be wrong. The same ground truth covers a
-graduated coin: its Raydium pool's vault balances, subscribed the
-same way (see _find_pool).
+graduated coin: its pool's vault balances, subscribed the
+same way (see _find_pool) — Raydium for the legacy path,
+PumpSwap (pump.fun's own AMM, the graduation venue since
+Mar 20, 2025) for everything since.
 
 ONE STREAM (2026-11-25, "Do we need two streams?" — no): this is
 the only price stream in the app. The DexScreener 5-second poll is
@@ -36,9 +38,10 @@ Design (stream what you hold, pull what you discover):
   out-of-order guard. The stream never bypasses ingest, and it
   never decides or executes anything: it only supplies prices.
 - Graduated coins: a curve update that parses as complete moves
-  the mint to its Raydium pool — the stream finds the pool through
-  Helius alone (getProgramAccounts on the Raydium AMM program,
-  memcmp on the pool's baseMint), subscribes to the pool's base +
+  the mint to its pool — the stream finds the pool through
+  Helius alone (getProgramAccounts on the AMM program,
+  memcmp on the pool's baseMint; Raydium first, then PumpSwap),
+  subscribes to the pool's base +
   quote vaults, and prices from the vault balances. A graduated
   coin with no discoverable pool has no price ("no data").
 - Stale refresh (2026-11-25): a quiet coin with no trades stops
@@ -139,6 +142,50 @@ RAYDIUM_POOL_QUOTE_DECIMALS_OFFSET = 40
 TOKEN_ACCOUNT_AMOUNT_OFFSET = 64
 # Pump.fun graduations pair the token against wrapped SOL.
 WSOL_MINT = "So11111111111111111111111111111111111111112"
+
+# PumpSwap (pump.fun's own AMM, the graduation venue since Mar 20,
+# 2025 — Raydium is now a rare legacy path). Pool accounts are
+# Anchor-style: discriminator (8), pool_bump (1), index (2),
+# creator (32), base_mint (32), quote_mint (32), lp_mint (32),
+# pool_base_token_account (32), pool_quote_token_account (32),
+# lp_supply (u64). Verified live 2026-12-09 against the public
+# RPC for HJxaaQ/GeUnGP/9p3gyC: one 301-byte pool each,
+# discriminator [241, 154, 109, 4, 17, 177, 109, 188] (the official
+# PumpSwap IDL Pool discriminator), base_mint at 43, quote_mint at
+# 75 == WSOL, vaults at 139/171 — and the vault balances price out
+# (HJxaaQ 4.53e-09 SOL/token). PumpSwap pools do not store the
+# mint decimals in the pool account, so find_pumpswap_pool reads
+# them from the mint accounts (one batched read).
+PUMPSWAP_AMM_PROGRAM = "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA"
+PUMPSWAP_POOL_DISCRIMINATOR = bytes(
+    [241, 154, 109, 4, 17, 177, 109, 188])
+PUMPSWAP_POOL_BASE_MINT_OFFSET = 43
+PUMPSWAP_POOL_QUOTE_MINT_OFFSET = 75
+PUMPSWAP_POOL_BASE_VAULT_OFFSET = 139
+PUMPSWAP_POOL_QUOTE_VAULT_OFFSET = 171
+PUMPSWAP_POOL_MIN_LEN = 211  # through lp_supply (u64 at 203)
+
+# Pool-lookup backoff: a mint whose pool lookup fails (throttled
+# RPC, or genuinely no pool yet — mid-migration) is not retried
+# for this long. The 30s refresh re-ran the heavy getProgramAccounts
+# scan for the same unaddable mints forever and Helius answered
+# -32600/-32603 (Dec 9: 114 failures in 3 minutes). The cheap
+# curve check still runs every refresh; only the expensive pool
+# scan is backed off.
+POOL_LOOKUP_RETRY_SECONDS = 300.0
+# Account-data silence: a non-empty subscription set that produces
+# no account data for this long means the FEED is dead even though
+# the socket is alive (slot notifications reset the 45s socket
+# watchdog on every frame — Dec 9: 50 minutes of silence, zero
+# alarms). A subscribed mint gets a fresh ingest at least every
+# ~30s from the stale refresh even when quiet, so 60s of nothing
+# is a dead feed: fail the connection so _run reconnects,
+# backfills and resubscribes. The grace runs from connect.
+ACCOUNT_DATA_SILENCE_SECONDS = 60.0
+# Empty-set alarm: while the stream has no subscriptions at all
+# and desired mints are unpriceable, log this loudly at most once
+# per interval (the 30s refresh would otherwise spam it).
+EMPTY_SET_ALARM_SECONDS = 120.0
 
 # --- defaults (Remy defaults, James's call — see MANIFEST) --------
 # Ping every 30s: Helius's 10-minute inactivity timer is why the
@@ -327,13 +374,22 @@ def _parse_raydium_pool_accounts(accounts, mint: str) -> dict | None:
     return None
 
 
+class PoolLookupError(Exception):
+    """A pool lookup's RPC read failed. Failure is not "no pool":
+    callers that must tell the two apart (the dead-coin check,
+    which must never call a coin dead on a failed read) catch
+    this; callers that only need a price (find_pool) treat it as
+    no pool and move on."""
+
+
 def find_raydium_pool(client, mint: str) -> dict | None:
     """A graduated mint's Raydium pool, through Helius alone:
     getProgramAccounts on the AMM program with a memcmp filter on
     the pool's baseMint. Returns {"pool", "base_vault",
     "quote_vault", "base_decimals", "quote_decimals"}, or None when
-    no pool is found, the RPC fails, or the data does not parse.
-    None means "no data" for this coin — never a guessed pool.
+    no pool is found or the data does not parse. Raises
+    PoolLookupError when the RPC read itself fails. None means "no
+    data" for this coin — never a guessed pool.
     Takes the first pool quoted in wSOL (a pump.fun graduation
     creates one pool per mint); a mint with several pools prices
     from the first. The AMM v4 layout offsets are NOT verified
@@ -347,8 +403,125 @@ def find_raydium_pool(client, mint: str) -> dict | None:
     except Exception as exc:
         log.warning("[helius-stream] pool lookup failed for %s: %s",
                     mint, exc)
-        return None
+        raise PoolLookupError(str(exc))
     return _parse_raydium_pool_accounts(accounts, mint)
+
+
+def _parse_pumpswap_pool_accounts(accounts, mint: str) -> dict | None:
+    """First wSOL-quoted PumpSwap pool for `mint` in a
+    getProgramAccounts result, or None when no entry parses as
+    one. Layout (verified live 2026-12-09, see the PUMPSWAP_*
+    constants): discriminator (8) — must equal the official
+    PumpSwap IDL Pool discriminator — pool_bump (1), index (2),
+    creator (32), base_mint (32), quote_mint (32), lp_mint (32),
+    pool_base_token_account (32), pool_quote_token_account (32),
+    lp_supply (u64). Decimals are NOT in the pool account; the
+    caller (find_pumpswap_pool) reads them from the mint
+    accounts. Pure parsing — an RPC failure is the caller's
+    problem, not this function's."""
+    for entry in accounts or []:
+        data = (entry.get("account") or {}).get("data") or b""
+        if len(data) < PUMPSWAP_POOL_MIN_LEN:
+            continue
+        if bytes(data[:8]) != PUMPSWAP_POOL_DISCRIMINATOR:
+            continue
+        try:
+            base_mint = base58_encode(
+                data[PUMPSWAP_POOL_BASE_MINT_OFFSET:
+                     PUMPSWAP_POOL_BASE_MINT_OFFSET + 32])
+            quote_mint = base58_encode(
+                data[PUMPSWAP_POOL_QUOTE_MINT_OFFSET:
+                     PUMPSWAP_POOL_QUOTE_MINT_OFFSET + 32])
+            base_vault = base58_encode(
+                data[PUMPSWAP_POOL_BASE_VAULT_OFFSET:
+                     PUMPSWAP_POOL_BASE_VAULT_OFFSET + 32])
+            quote_vault = base58_encode(
+                data[PUMPSWAP_POOL_QUOTE_VAULT_OFFSET:
+                     PUMPSWAP_POOL_QUOTE_VAULT_OFFSET + 32])
+        except Exception:
+            continue
+        if base_mint != mint or quote_mint != WSOL_MINT:
+            continue
+        if not base_vault or not quote_vault:
+            continue
+        return {"pool": (entry.get("pubkey") or ""),
+                "base_vault": base_vault,
+                "quote_vault": quote_vault,
+                "base_decimals": None,
+                "quote_decimals": None}
+    return None
+
+
+def find_pumpswap_pool(client, mint: str) -> dict | None:
+    """A graduated mint's PumpSwap pool, through Helius alone:
+    getProgramAccounts on the PumpSwap AMM program with a memcmp
+    filter on the pool's baseMint. Returns {"pool", "base_vault",
+    "quote_vault", "base_decimals", "quote_decimals"}, or None
+    when no pool is found or the data does not parse. Raises
+    PoolLookupError when an RPC read itself fails. None means "no
+    data" for this coin — never a guessed pool. A pump.fun
+    graduation creates one pool per mint.
+    Decimals come from the mint accounts (one batched read) —
+    the PumpSwap pool account does not store them."""
+    try:
+        accounts = client.get_program_accounts(
+            PUMPSWAP_AMM_PROGRAM,
+            [{"memcmp": {"offset": PUMPSWAP_POOL_BASE_MINT_OFFSET,
+                         "bytes": mint}}])
+    except Exception as exc:
+        log.warning("[helius-stream] pumpswap pool lookup failed "
+                    "for %s: %s", mint, exc)
+        raise PoolLookupError(str(exc))
+    pool = _parse_pumpswap_pool_accounts(accounts, mint)
+    if pool is None:
+        return None
+    try:
+        infos = client.get_multiple_accounts([mint, WSOL_MINT])
+    except Exception as exc:
+        log.warning("[helius-stream] pumpswap pool decimals read "
+                    "failed for %s: %s", mint, exc)
+        raise PoolLookupError(str(exc))
+    try:
+        decimals = []
+        for m in (mint, WSOL_MINT):
+            info = (infos or {}).get(m)
+            data = (info or {}).get("data") or b""
+            if len(data) < 45:
+                return None
+            dec = data[44]
+            if not 0 <= dec <= 18:
+                return None
+            decimals.append(dec)
+    except Exception:
+        return None
+    pool["base_decimals"] = decimals[0]
+    pool["quote_decimals"] = decimals[1]
+    return pool
+
+
+def find_pool(client, mint: str) -> dict | None:
+    """A graduated mint's pool, Raydium first then PumpSwap — the
+    two venues a pump.fun graduation can land on (PumpSwap since
+    Mar 20, 2025; Raydium the legacy path). Returns the same
+    {"pool", "base_vault", "quote_vault", "base_decimals",
+    "quote_decimals"} shape either way, or None when neither
+    venue has a pool for the mint. A mint migrates to exactly one
+    venue, so the order only decides which is tried first. An RPC
+    failure on either venue also yields None here (the stream and
+    the price pull only need "no usable pool right now"); callers
+    that must tell failure apart from no-pool — the dead-coin
+    check — call the venue finders directly and catch
+    PoolLookupError."""
+    try:
+        pool = find_raydium_pool(client, mint)
+    except PoolLookupError:
+        return None
+    if pool is not None:
+        return pool
+    try:
+        return find_pumpswap_pool(client, mint)
+    except PoolLookupError:
+        return None
 
 
 def pool_price_sol(pool: dict, vault_amounts: dict) -> float | None:
@@ -381,7 +554,7 @@ def chain_price_usd_for_mints(client, mints,
     the single source's pull twin of the Helius stream. Bonding
     curve first (one batched getMultipleAccounts for all curve
     PDAs); a mint whose curve is complete, missing or unreadable
-    is tried against its Raydium pool (pool discovery + one
+    is tried against its pool (pool discovery + one
     batched vault read per such mint). Mints no source can price
     are absent from the result — never a stale, guessed or
     second-source number. sol_price_usd None (or unusable) means
@@ -438,7 +611,7 @@ def chain_price_usd_for_mints(client, mints,
             need_pool.append(mint)
     # Graduated mints: pool discovery + one batched vault read each.
     for mint in need_pool:
-        pool = find_raydium_pool(client, mint)
+        pool = find_pool(client, mint)
         if pool is None:
             continue
         try:
@@ -466,7 +639,7 @@ def chain_dead_coin_reason(client, mint: str) -> str | None:
     """Why `mint` is positively unpriceable from the chain, or
     None. A reason is returned ONLY when the reads SUCCEEDED and
     show the coin cannot be priced — a drained bonding curve, a
-    graduated coin with no live Raydium pool, a missing or
+    graduated coin with no live pool, a missing or
     unreadable curve account with no pool behind it, or a pool
     whose vaults are empty. None means the coin prices fine OR
     any read failed (RPC error, bad response): None never
@@ -501,16 +674,20 @@ def chain_dead_coin_reason(client, mint: str) -> str | None:
                     return None
                 else:
                     base = "drained"
+        # The venue finders directly, not find_pool: a failed
+        # lookup must return None (unknown), never "no pool" —
+        # find_pool collapses failure into None, which would
+        # wrongly call a coin dead on a transient RPC failure
+        # (Dec 9 fix: the two-venue fallback must not break the
+        # fail-closed dead-coin check).
         try:
-            accounts = client.get_program_accounts(
-                RAYDIUM_AMM_PROGRAM,
-                [{"memcmp": {"offset": RAYDIUM_POOL_BASE_MINT_OFFSET,
-                             "bytes": mint}}])
-        except Exception as exc:
+            pool = find_raydium_pool(client, mint)
+            if pool is None:
+                pool = find_pumpswap_pool(client, mint)
+        except PoolLookupError as exc:
             log.warning("[helius-stream] dead-coin check: pool "
                         "lookup failed for %s: %s", mint, exc)
             return None
-        pool = _parse_raydium_pool_accounts(accounts, mint)
         if pool is None:
             if base == "graduated":
                 return "graduated-no-pool"
@@ -627,6 +804,31 @@ class HeliusStream:
         # subscribe the server rejected stays visible here instead
         # of sitting silently unconfirmed.
         self._subscribe_errors: dict = {}
+        # Account-data freshness (see ACCOUNT_DATA_SILENCE_SECONDS):
+        # the last time the FEED produced data — an account
+        # notification for a known subscription, or a successful
+        # price ingest (notification, backfill, stale refresh).
+        # Slot notifications do NOT touch this: they prove the
+        # server is alive, not that the feed is alive. Stamped
+        # to the connect time in _recv_loop so a fresh socket
+        # gets its full grace period.
+        self._last_account_data_at = 0.0
+        # Last empty-set alarm epoch (see _maybe_alarm_empty_set).
+        self._last_empty_set_alarm_at = 0.0
+        # Last derive's counts (see _refresh_subscriptions): how
+        # many mints were wanted, and how many of them ended the
+        # derive still unsubscribed (no live curve, no pool).
+        self._last_desired_count = 0
+        self._last_unaddable_count = 0
+        # Whether the last _desired_mints() derive read the held
+        # mints successfully (see _refresh_subscriptions): a
+        # failed held read must never drop held subscriptions.
+        self._desired_held_ok = True
+        # mint -> earliest epoch its pool lookup may run again
+        # (see POOL_LOOKUP_RETRY_SECONDS): a failed lookup is
+        # backed off instead of re-scanning Helius's index every
+        # 30 s. Cleared when the mint is added or dropped.
+        self._pool_lookup_next_retry: dict = {}
 
     # --- lifecycle ------------------------------------------------------
     @property
@@ -654,6 +856,9 @@ class HeliusStream:
             "subscribe_errors": dict(self._subscribe_errors),
             "last_message_at": self._last_message_at,
             "last_progress_at": self._last_progress_at,
+            "last_account_data_at": self._last_account_data_at,
+            "desired": self._last_desired_count,
+            "unaddable": self._last_unaddable_count,
         }
 
     def _confirmed_curve_count(self) -> int:
@@ -795,10 +1000,15 @@ class HeliusStream:
         """
         try:
             held = set(self._feed._held_mints_from_db())
+            self._desired_held_ok = True
         except Exception as exc:
             log.warning("[helius-stream] held-mints read failed: %s",
                         exc)
             held = set()
+            # A failed held read is a partial derive, not an empty
+            # portfolio: _refresh_subscriptions must not drop held
+            # subscriptions on the strength of it (see there).
+            self._desired_held_ok = False
         watched = set(self._feed.watched_mints())
         server = set()
         getter = getattr(self._feed, "server_watched_mints", None)
@@ -856,15 +1066,23 @@ class HeliusStream:
     def _refresh_subscriptions(self, ws=None) -> None:
         """Re-derive the subscription set from held + watched
         mints. New mints get a curve check first; a mint whose
-        curve is complete (graduated) gets its Raydium pool
-        instead; a mint with neither has no price ("no data").
-        Mints that are no longer held or watched are unsubscribed."""
+        curve is complete (graduated) gets its pool instead
+        (Raydium, then PumpSwap); a mint with neither has no price
+        ("no data"). A failed pool lookup is backed off per mint
+        (POOL_LOOKUP_RETRY_SECONDS) instead of re-scanning
+        Helius's index every 30 s. Mints that are no longer held
+        or watched are unsubscribed — EXCEPT when the held-mints
+        read failed: a partial derive must never drop held
+        subscriptions, so the drop pass is skipped and the current
+        set stands until the next good derive."""
+        now = self._time()
         desired = self._desired_mints()
         current = set(self._subs) | set(self._pools)
         for mint in sorted(desired - current):
             if self._curve_is_live(mint):
                 curve_addr, _ = bonding_curve_pda(mint)
                 self._subs[mint] = curve_addr
+                self._pool_lookup_next_retry.pop(mint, None)
                 if ws is not None:
                     try:
                         self._send_subscribe(ws, mint)
@@ -872,17 +1090,37 @@ class HeliusStream:
                         log.warning("[helius-stream] subscribe failed "
                                     "for %s: %s", mint, exc)
                         self._subs.pop(mint, None)
-            elif not self._ensure_pool(mint, ws=ws):
+            elif self._pool_lookup_next_retry.get(mint, 0.0) > now:
+                # Pool lookup backed off: the last attempt failed
+                # (throttled RPC or no pool yet) — retry when the
+                # backoff expires instead of hammering the index.
+                # The cheap curve check above still ran; a coin
+                # that becomes addable is picked up on the retry.
+                continue
+            elif self._ensure_pool(mint, ws=ws):
+                self._pool_lookup_next_retry.pop(mint, None)
+            else:
+                self._pool_lookup_next_retry[mint] = (
+                    now + POOL_LOOKUP_RETRY_SECONDS)
                 log.info("[helius-stream] %s has no live curve and "
                          "no discoverable pool — no price", mint)
-        for mint in sorted(current - desired):
-            self._drop_mint(mint, "no longer held/watched", ws=ws)
+        if self._desired_held_ok:
+            for mint in sorted(current - desired):
+                self._drop_mint(mint, "no longer held/watched", ws=ws)
+        else:
+            log.warning("[helius-stream] skipping drop pass: "
+                        "held-mints read failed, keeping %d current "
+                        "subscription(s) until the next good derive",
+                        len(current))
         if ws is not None:
             self._resubscribe_unconfirmed(ws)
         # The set was just re-derived (from wherever this was
         # called): _run's bounded pre-reconnect re-derive keys off
         # this stamp.
         self._last_derive_at = self._time()
+        self._last_desired_count = len(desired)
+        self._last_unaddable_count = len(
+            desired - (set(self._subs) | set(self._pools)))
 
     def _resubscribe_unconfirmed(self, ws) -> None:
         """Re-send subscribes for desired mints that are neither
@@ -920,19 +1158,19 @@ class HeliusStream:
                                 "failed for %s: %s", mint, exc)
 
     def _find_pool(self, mint: str) -> dict | None:
-        """Find a graduated mint's Raydium pool through Helius
-        alone (see find_raydium_pool). None means "no data" for
-        this coin — never a guessed pool."""
+        """Find a graduated mint's pool through Helius alone
+        (see find_pool: Raydium first, then PumpSwap). None means
+        "no data" for this coin — never a guessed pool."""
         try:
             client = self._rpc_client()
         except Exception as exc:
             log.warning("[helius-stream] pool lookup failed for %s: "
                         "%s", mint, exc)
             return None
-        return find_raydium_pool(client, mint)
+        return find_pool(client, mint)
 
     def _ensure_pool(self, mint: str, ws=None) -> bool:
-        """Subscribe a graduated mint to its Raydium pool vaults.
+        """Subscribe a graduated mint to its pool vaults.
         Returns True when the mint is now pool-subscribed."""
         if mint in self._pools:
             return True
@@ -976,6 +1214,7 @@ class HeliusStream:
         self._subs.pop(mint, None)
         self._last_slot.pop(mint, None)
         self._last_stale_refresh.pop(mint, None)
+        self._pool_lookup_next_retry.pop(mint, None)
         sub_id = self._mint_sub_id.pop(mint, None)
         if sub_id is not None:
             self._sub_id.pop(sub_id, None)
@@ -1137,7 +1376,13 @@ class HeliusStream:
         price_usd = price_sol * sol_price
         if not math.isfinite(price_usd) or price_usd <= 0:
             return False
-        return self._feed.ingest(mint, price_usd, SOURCE, now=now)
+        if self._feed.ingest(mint, price_usd, SOURCE, now=now):
+            # The feed produced data (notification, backfill or
+            # stale refresh): proof the feed is alive, not just
+            # the socket — see ACCOUNT_DATA_SILENCE_SECONDS.
+            self._last_account_data_at = now
+            return True
+        return False
 
     def _pool_price_sol(self, mint: str) -> float | None:
         """SOL per whole token from a graduated mint's pool vault
@@ -1221,7 +1466,7 @@ class HeliusStream:
                                     ws=self._ws)
                     if self._ensure_pool(kind[1], ws=self._ws):
                         log.info("[helius-stream] %s graduated — "
-                                 "watching Raydium pool", kind[1])
+                                 "watching pool", kind[1])
                     continue
                 price_sol = curve_spot_price_sol(curve)
                 if price_sol is None:
@@ -1250,6 +1495,65 @@ class HeliusStream:
             log.warning("[helius-stream] stale refresh failed: %s",
                         exc)
 
+    def _check_feed_watchdogs(self, now: float) -> None:
+        """Feed-level watchdogs, checked on every recv-loop
+        iteration (message or timeout): the 45s socket watchdog
+        only proves the server is alive, these prove the FEED is
+        alive. Raises ConnectionError when a non-empty
+        subscription set has produced no account data for
+        ACCOUNT_DATA_SILENCE_SECONDS — a quiet coin still gets a
+        fresh ingest from the stale refresh every ~30s, so 60s of
+        nothing is a dead feed, not a quiet market — so _run
+        reconnects, backfills and resubscribes instead of sitting
+        subscribed-to-silence forever (Dec 9: 50 minutes, zero
+        alarms). Also fires the throttled empty-set alarm when
+        nothing is subscribed at all. Must run on the message
+        path too: slot notifications arrive ~every 400ms, so a
+        socket that only notifies slots never takes the timeout
+        branch."""
+        if (self._subs or self._pools) and now - \
+                self._last_account_data_at > \
+                ACCOUNT_DATA_SILENCE_SECONDS:
+            raise ConnectionError(
+                "no account data for %.0fs "
+                "(%d/%d curve + %d/%d pool subscriptions "
+                "confirmed; desired: %s)"
+                % (ACCOUNT_DATA_SILENCE_SECONDS,
+                   self._confirmed_curve_count(),
+                   len(self._subs),
+                   self._confirmed_pool_count(),
+                   len(self._pools),
+                   self._desired_mints_summary()))
+        self._maybe_alarm_empty_set(now)
+
+    def _maybe_alarm_empty_set(self, now: float | None = None) -> bool:
+        """Loud, throttled alarm when the stream has NO
+        subscriptions at all while the last derive still wanted
+        mints it could not add (no live curve, no discoverable
+        pool). A socket with nothing subscribed is the Dec 9 dead
+        state: slot notifications keep it "alive" forever, so
+        without this alarm the feed is silent for hours and the
+        only symptom is the 30 s "no live curve" retry. The alarm
+        only logs — the 30 s refresh keeps retrying the derive,
+        so a mint that becomes addable (pool appears, backoff
+        expires) is picked up without a restart. Returns True
+        when an alarm was logged."""
+        if self._subs or self._pools:
+            return False
+        if not self._last_unaddable_count:
+            return False
+        now = self._time() if now is None else now
+        if now - self._last_empty_set_alarm_at < \
+                EMPTY_SET_ALARM_SECONDS:
+            return False
+        self._last_empty_set_alarm_at = now
+        log.error("[helius-stream] no subscriptions: %d desired "
+                  "mint(s) unpriceable (no live curve, no "
+                  "discoverable pool) — the feed has no prices "
+                  "until one becomes addable",
+                  self._last_unaddable_count)
+        return True
+
     def _run(self) -> None:
         backoff = RECONNECT_BASE_SECONDS
         while not self._stop.is_set():
@@ -1277,6 +1581,11 @@ class HeliusStream:
                     self._refresh_subscriptions()
                     if not self._subs and not self._pools:
                         # Nothing to stream: idle until the set changes.
+                        # Loud about it (throttled) instead of
+                        # idling silently: an empty subscription set
+                        # with unpriceable desired mints is the
+                        # Dec 9 dead state.
+                        self._maybe_alarm_empty_set()
                         self._sleep(SUBSCRIPTION_REFRESH_SECONDS)
                         continue
                 if self._time() - self._last_derive_at > 60.0:
@@ -1324,6 +1633,10 @@ class HeliusStream:
         # The confirm deadline runs from here — after the backfill,
         # so a slow backfill cannot trip it spuriously.
         self._connected_at = now
+        # Account-data grace runs from connect: a fresh socket
+        # gets the full silence window before the feed watchdog
+        # can fire (the backfill usually stamps this sooner).
+        self._last_account_data_at = now
         next_ping_at = now + HEARTBEAT_SECONDS
         next_refresh_at = now + SUBSCRIPTION_REFRESH_SECONDS
         while not self._stop.is_set():
@@ -1376,6 +1689,7 @@ class HeliusStream:
                            self._confirmed_pool_count(),
                            len(self._pools),
                            self._desired_mints_summary()))
+                self._check_feed_watchdogs(now)
                 continue
             except websocket.WebSocketConnectionClosedException as exc:
                 raise ConnectionError("socket closed: %s" % exc)
@@ -1388,6 +1702,12 @@ class HeliusStream:
             if now >= next_refresh_at:
                 self._refresh_subscriptions(ws)
                 next_refresh_at = now + SUBSCRIPTION_REFRESH_SECONDS
+            # Feed watchdogs run on the message path too: slot
+            # notifications arrive ~every 400ms, so a socket
+            # that only notifies slots never takes the timeout
+            # branch above — checking only there would leave the
+            # exact Dec 9 dead state unwatched.
+            self._check_feed_watchdogs(now)
 
     # --- messages ---------------------------------------------------------
     def _handle_message(self, raw, now: float | None = None) -> None:
@@ -1484,10 +1804,15 @@ class HeliusStream:
         sub = params.get("subscription")
         mint = self._sub_id.get(sub)
         if mint is not None:
+            # Account data arrived for a known subscription: the
+            # feed is alive, even if this notification does not
+            # itself ingest (e.g. a graduation notice).
+            self._last_account_data_at = now
             return self._handle_curve_notification(mint, params,
                                                    now=now)
         vault = self._vault_sub_id.get(sub)
         if vault is not None:
+            self._last_account_data_at = now
             return self._handle_vault_notification(vault[0], vault[1],
                                                    params, now=now)
         return False
@@ -1519,12 +1844,12 @@ class HeliusStream:
             return False
         if curve.get("complete"):
             # Graduated: the curve no longer prices the coin — move
-            # to its Raydium pool. No pool found = no price
+            # to its pool. No pool found = no price
             # ("no data"), never a second-source number.
             self._drop_mint(mint, "graduated", ws=self._ws)
             if self._ensure_pool(mint, ws=self._ws):
                 log.info("[helius-stream] %s graduated — watching "
-                         "Raydium pool", mint)
+                         "pool", mint)
             return False
         price_sol = curve_spot_price_sol(curve)
         if price_sol is None:
@@ -1533,7 +1858,7 @@ class HeliusStream:
 
     def _handle_vault_notification(self, mint: str, vault: str,
                                    params: dict, now: float) -> bool:
-        """One Raydium pool-vault update -> one validated price for
+        """One pool-vault update -> one validated price for
         a graduated mint. The price recomputes from BOTH vaults'
         last seen balances; a vault never seen yet means no price
         (never a partial price from one vault alone)."""
