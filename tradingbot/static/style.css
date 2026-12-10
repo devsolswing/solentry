@@ -101,6 +101,29 @@ h3 { font-size: 15px; margin: 14px 0 6px; }
 .gate-best { font-size: 13px; color: #ffd700; }
 .gate-hint { font-size: 12px; color: #aaa; }
 .gate-buy-btn { width: 100%; }
+/* Account details popup (James, 2026-12-10): the photo's card —
+   dark, thin gold border, big rounded corners, red fox in a
+   gold-ringed circle, big white username, rows with red-ringed
+   gold icons, SECURE • PRIVATE • TRUSTED footer. Same [hidden]
+   rule as the gate popup: .account-popup is display:flex, which
+   beats the browser's built-in [hidden] rule — without the
+   override the popup could never hide (the 2026-11-23 lockout). */
+.account-popup { position: fixed; inset: 0; background: rgba(0,0,0,0.75); z-index: 50; display: flex; align-items: center; justify-content: center; padding: 16px; }
+.account-popup[hidden] { display: none; }
+.account-popup-card { position: relative; background: linear-gradient(180deg, #161616 0%, #0a0a0a 100%); border: 2px solid #ffb300; border-radius: 24px; padding: 28px 20px 20px; max-width: 420px; width: 100%; max-height: 92dvh; overflow-y: auto; box-shadow: 0 0 24px rgba(255, 179, 0, .25); }
+.account-popup-close { position: absolute; top: 12px; right: 12px; width: 44px; height: 44px; border: 2px solid #ffb300; border-radius: 50%; background: #000; color: #ffd700; font-size: 20px; line-height: 1; cursor: pointer; display: flex; align-items: center; justify-content: center; padding: 0; }
+.account-popup-fox { display: block; width: 110px; height: 110px; object-fit: cover; border-radius: 50%; border: 3px solid #ffb300; box-shadow: 0 0 18px rgba(255, 179, 0, .55); margin: 0 auto 14px; }
+.account-popup-name { text-align: center; color: #fff; font-size: 30px; font-weight: 800; line-height: 1.2; margin: 0 0 14px; overflow-wrap: anywhere; }
+.account-popup-divider { height: 1px; background: linear-gradient(90deg, transparent, #ffb300, transparent); margin: 0 8px 6px; }
+.account-popup-row { display: flex; align-items: center; gap: 12px; padding: 12px 4px; }
+.account-popup-row + .account-popup-row { border-top: 1px solid rgba(255,255,255,.12); }
+.account-popup-ico { flex: 0 0 auto; width: 46px; height: 46px; border: 2px solid #e62e1b; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #ffd700; background: #000; }
+.account-popup-ico svg { width: 24px; height: 24px; }
+.account-popup-text { flex: 1 1 auto; min-width: 0; }
+.account-popup-label { display: block; color: #ffd700; font-size: 12px; font-weight: 700; letter-spacing: 2px; text-transform: uppercase; }
+.account-popup-value { display: block; color: #fff; font-size: 17px; margin-top: 2px; overflow-wrap: anywhere; }
+.account-popup-foot { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 14px; padding-top: 14px; border-top: 1px solid rgba(255,179,0,.35); color: #ffd700; font-size: 12px; font-weight: 700; letter-spacing: 3px; white-space: nowrap; }
+.account-popup-foot svg { width: 18px; height: 18px; flex: 0 0 auto; }
 /* Jerry-can fuel button (2026-11-24): the Buy $GATE trigger in
    the fuel row is a gold jerry-can icon next to "trades left",
    not a wide button — it opens the same Buy $GATE popup. */

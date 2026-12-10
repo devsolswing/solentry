@@ -24,7 +24,7 @@
      Settings before is gone: every section below is reachable
      from its row. #}
   <nav class="wallet-option-list" aria-label="Settings options">
-    <a class="wallet-option-row" href="#account-details">
+    <a class="wallet-option-row" href="#account-details" data-account-details-open>
       <span class="wallet-option-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span>
       <span class="wallet-option-text"><b>Account details</b><small>Your username and signing bot ID</small></span>
       <span class="wallet-option-chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span>
@@ -160,6 +160,65 @@
   <p><a href="{{ url_for('logout') }}">Log out</a></p>
   </div>
   </div>
+
+  {# Account details popup (James, 2026-12-10): the Account details
+     row opens this card instead of scrolling — dark card, thin gold
+     border, red fox in a gold-ringed circle, big username, then
+     Username / Signer Bot ID / Member Since rows with red-ringed
+     gold icons, and the SECURE • PRIVATE • TRUSTED footer. Every
+     value is the signed-in user's real data: username, the real
+     8-digit signer bot ID, and the real users.created_at date.
+     Nothing here is an example — the photo's "Alex Rivera" /
+     "SB-88421-X9" / "March 14, 2023" never appear. The popup opens
+     ONLY from the Account details tap below — no timer, poll, or
+     page load ever opens it. #}
+  <div id="account-details-popup" class="account-popup" hidden>
+    <div class="account-popup-card" role="dialog" aria-modal="true" aria-label="Account details">
+      <button type="button" class="account-popup-close" data-account-details-close aria-label="Close">✕</button>
+      <img src="{{ url_for('static', filename='fox-red-480.jpg') }}" alt="SolEntry fox" class="account-popup-fox">
+      <p class="account-popup-name">{{ username }}</p>
+      <div class="account-popup-divider" aria-hidden="true"></div>
+      <div class="account-popup-rows">
+        <div class="account-popup-row">
+          <span class="account-popup-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span>
+          <span class="account-popup-text"><span class="account-popup-label">Username</span><span class="account-popup-value">{{ username }}</span></span>
+        </div>
+        <div class="account-popup-row">
+          <span class="account-popup-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="12" rx="2" ry="2"/><path d="M12 8V4"/><circle cx="8" cy="4" r="1"/><circle cx="16" cy="4" r="1"/><circle cx="9" cy="13" r="1" fill="currentColor"/><circle cx="15" cy="13" r="1" fill="currentColor"/><path d="M9 17h6"/></svg></span>
+          <span class="account-popup-text"><span class="account-popup-label">Signer Bot ID</span><span class="account-popup-value">{% if support_id %}{{ support_id }}{% else %}Not set up yet{% endif %}</span></span>
+        </div>
+        <div class="account-popup-row">
+          <span class="account-popup-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg></span>
+          <span class="account-popup-text"><span class="account-popup-label">Member Since</span><span class="account-popup-value">{% if member_since %}{{ member_since }}{% else %}Not recorded{% endif %}</span></span>
+        </div>
+      </div>
+      <div class="account-popup-foot">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
+        <span>SECURE &nbsp;•&nbsp; PRIVATE &nbsp;•&nbsp; TRUSTED</span>
+      </div>
+    </div>
+  </div>
+  <script nonce="{{ csp_nonce }}">
+  (function () {
+    var popup = document.getElementById('account-details-popup');
+    if (!popup) return;
+    function openPopup(e) {
+      if (e) e.preventDefault();
+      popup.hidden = false;
+    }
+    function closePopup() { popup.hidden = true; }
+    document.querySelectorAll('[data-account-details-open]').forEach(function (el) {
+      el.addEventListener('click', openPopup);
+    });
+    document.querySelectorAll('[data-account-details-close]').forEach(function (el) {
+      el.addEventListener('click', closePopup);
+    });
+    popup.addEventListener('click', function (e) { if (e.target === popup) closePopup(); });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && !popup.hidden) closePopup();
+    });
+  })();
+  </script>
 </div>
 <script src="{{ url_for('static', filename='passkey.js') }}"></script>
 {% endblock %}

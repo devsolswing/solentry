@@ -2350,6 +2350,20 @@ def register_routes(app: Flask) -> None:
     # Account settings: recovery question + passkeys
     # Account recovery: forgot password, recovery-question answer
     # ------------------------------------------------------------------
+    def _format_member_since(created_at):
+        """Format a users.created_at value ("YYYY-MM-DD HH:MM:SS",
+        UTC) as "December 9, 2026" for the Account details popup.
+        Returns "" when nothing usable is stored — the caller shows
+        "Not recorded" instead of inventing a join date."""
+        if not created_at:
+            return ""
+        try:
+            parsed = datetime.strptime(str(created_at)[:19],
+                                       "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            return ""
+        return f"{parsed.strftime('%B')} {parsed.day}, {parsed.year}"
+
     def _settings_page(app, user, wallet_key=None):
         """Render Settings. wallet_key is only ever passed by the
         export route after a password check — the GET never has it.
@@ -2357,7 +2371,7 @@ def register_routes(app: Flask) -> None:
         never sits in a browser or proxy cache."""
         row = _db(app).execute(
             "SELECT username, recovery_question, recovery_hint, "
-            "recovery_answer_hash FROM users WHERE id = ?",
+            "recovery_answer_hash, created_at FROM users WHERE id = ?",
             (user["id"],)).fetchone()
         passkeys = _db(app).execute(
             "SELECT id, credential_id, transports, created_at "
@@ -2365,9 +2379,15 @@ def register_routes(app: Flask) -> None:
             (user["id"],)).fetchall()
         signing_bot = signing_bot_mod.get_signing_bot(_db(app),
                                                       user["id"])
+        # Member-since date for the Account details popup: the real
+        # users.created_at ("YYYY-MM-DD HH:MM:SS", UTC), shown as
+        # "December 9, 2026". Empty when nothing is stored — the
+        # template says "Not recorded" instead of inventing a date.
+        member_since = _format_member_since(row["created_at"])
         resp = make_response(render_template(
             "settings.html",
             username=row["username"],
+            member_since=member_since,
             has_recovery=bool(row["recovery_answer_hash"]),
             recovery_question=row["recovery_question"],
             recovery_hint=row["recovery_hint"],
