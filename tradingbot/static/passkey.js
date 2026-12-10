@@ -45,8 +45,12 @@
   }
 
   function setStatus(text) {
-    var el = document.getElementById("passkey-status");
-    if (el) el.textContent = text;
+    // Every status line on the page (login, Settings inline
+    // section, Passkeys popup) shows the same message, so the
+    // feedback is visible wherever the button was tapped.
+    document.querySelectorAll(".passkey-status").forEach(function (el) {
+      el.textContent = text;
+    });
   }
 
   function postJson(url, body) {
@@ -108,43 +112,48 @@
     return out;
   }
 
-  function noSupport(btn) {
-    if (btn) {
-      btn.disabled = true;
-      btn.textContent = "Passkeys are not supported in this browser.";
-    }
+  function noSupport() {
+    // Every register button on the page (Settings inline section
+    // and the Passkeys popup) is disabled, so none of them can
+    // start a ceremony this browser cannot finish.
+    document.querySelectorAll("[data-passkey-register]").forEach(function (b) {
+      b.disabled = true;
+      b.textContent = "Passkeys are not supported in this browser.";
+    });
     setStatus("Your browser does not support passkeys. Use your password instead.");
   }
 
   function initRegister() {
-    var btn = document.getElementById("passkey-register-btn");
-    if (!btn) return;
-    if (!window.PublicKeyCredential) { noSupport(btn); return; }
-    btn.addEventListener("click", function () {
-      setStatus("Waiting for your device — approve the passkey prompt…");
-      postJson("/settings/passkey/register/begin",
-        { csrf_token: csrfToken() })
-        .then(function (options) {
-          return navigator.credentials.create({
-            publicKey: decodeOptions(options),
+    var btns = document.querySelectorAll("[data-passkey-register]");
+    if (!btns.length) return;
+    if (!window.PublicKeyCredential) { noSupport(); return; }
+    btns.forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        setStatus("Waiting for your device — approve the passkey prompt…");
+        postJson("/settings/passkey/register/begin",
+          { csrf_token: csrfToken() })
+          .then(function (options) {
+            return navigator.credentials.create({
+              publicKey: decodeOptions(options),
+            });
+          })
+          .then(function (credential) {
+            return finishCredential("/settings/passkey/register/finish",
+              encodeCredential(credential),
+              captureTransports(credential));
+          })
+          .then(function (data) {
+            if (data.ok) {
+              setStatus("Passkey registered. You can now sign in with it.");
+              window.location.reload();
+            } else {
+              setStatus(data.error || "Registration failed.");
+            }
+          })
+          .catch(function (err) {
+            setStatus(err.message || "Registration failed.");
           });
-        })
-        .then(function (credential) {
-          return finishCredential("/settings/passkey/register/finish",
-            encodeCredential(credential),
-            captureTransports(credential));
-        })
-        .then(function (data) {
-          if (data.ok) {
-            setStatus("Passkey registered. You can now sign in with it.");
-            window.location.reload();
-          } else {
-            setStatus(data.error || "Registration failed.");
-          }
-        })
-        .catch(function (err) {
-          setStatus(err.message || "Registration failed.");
-        });
+      });
     });
   }
 

@@ -136,6 +136,34 @@ h3 { font-size: 15px; margin: 14px 0 6px; }
 .recovery-popup-save { position: absolute; top: 12px; left: 12px; width: 44px; height: 44px; border: 2px solid #ffb300; border-radius: 50%; background: #000; color: #ffd700; font-size: 22px; line-height: 1; cursor: pointer; display: flex; align-items: center; justify-content: center; padding: 0; }
 .recovery-popup-save:active { background: #1a1a00; }
 #recovery-question-popup input[type=text], #recovery-question-popup input[type=password] { border-radius: 14px; }
+/* Passkeys popup (James, 2026-12-10): same card as the other two
+   popups, but the rows follow the photo — dark boxes with a thin
+   gold border, a gold key icon (no device names are stored, so
+   no laptop/phone icons), the credential name and "Added on Dec
+   2024" date, and a gold shield-check on the right. The big
+   "+ Add Passkey" button is solid yellow like the photo, not
+   the gradient .btn. Long-press highlights the row while the
+   hold runs; the delete confirm sits inside the same box. */
+.passkeys-popup-username { display: flex; align-items: center; gap: 10px; background: #000; border: 2px solid #ffb300; border-radius: 14px; padding: 12px; color: #fff; font-size: 17px; margin: 6px 0 14px; overflow-wrap: anywhere; }
+.passkeys-popup-username svg { width: 24px; height: 24px; flex: 0 0 auto; color: #ffd700; }
+.passkeys-popup-list-label { display: flex; align-items: center; gap: 8px; color: #ffd700; font-size: 12px; font-weight: 700; letter-spacing: 2px; text-transform: uppercase; margin: 4px 0 8px; }
+.passkeys-popup-list-label svg { width: 18px; height: 18px; flex: 0 0 auto; }
+.passkeys-popup-list { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; }
+.passkeys-popup-item { background: #0d0d0d; border: 1px solid #ffb300; border-radius: 14px; overflow: hidden; }
+.passkeys-popup-row { display: flex; align-items: center; gap: 12px; padding: 12px; cursor: default; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: manipulation; }
+.passkeys-popup-item.passkeys-popup-holding { border-color: #ffd700; box-shadow: 0 0 12px rgba(255, 215, 0, .35); }
+.passkeys-popup-ico { flex: 0 0 auto; color: #ffd700; display: flex; align-items: center; justify-content: center; }
+.passkeys-popup-ico svg { width: 34px; height: 34px; }
+.passkeys-popup-added { display: flex; align-items: center; gap: 6px; color: #aaa; font-size: 13px; margin-top: 4px; }
+.passkeys-popup-added svg { width: 14px; height: 14px; flex: 0 0 auto; }
+.passkeys-popup-shield { flex: 0 0 auto; color: #ffd700; display: flex; align-items: center; justify-content: center; }
+.passkeys-popup-shield svg { width: 26px; height: 26px; }
+.passkeys-popup-confirm { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 12px; border-top: 1px solid rgba(255,179,0,.35); color: #fff; font-size: 14px; }
+.passkeys-popup-confirm form { display: inline; }
+.passkeys-popup-add { display: block; width: 100%; background: #ffd700; color: #1a0505; border: 2px solid #ffcf3d; border-radius: 14px; padding: 14px 16px; font-size: 19px; font-weight: 800; cursor: pointer; box-shadow: 0 0 16px rgba(255, 215, 0, .35); }
+.passkeys-popup-add:active { background: #ffcf3d; }
+.passkeys-popup-add:disabled { opacity: .6; cursor: default; }
+#passkeys-popup .passkey-status { text-align: center; }
 /* Jerry-can fuel button (2026-11-24): the Buy $GATE trigger in
    the fuel row is a gold jerry-can icon next to "trades left",
    not a wide button — it opens the same Buy $GATE popup. */

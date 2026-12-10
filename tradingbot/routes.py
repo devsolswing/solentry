@@ -2364,6 +2364,21 @@ def register_routes(app: Flask) -> None:
             return ""
         return f"{parsed.strftime('%B')} {parsed.day}, {parsed.year}"
 
+    def _format_passkey_added(created_at):
+        """Format a passkey_credentials.created_at value
+        ("YYYY-MM-DD HH:MM:SS", UTC) as "Dec 2024" for the Passkeys
+        popup ("Added on Dec 2024" in the photo's format). Returns
+        "" when nothing usable is stored — the template then shows
+        no added date instead of inventing one."""
+        if not created_at:
+            return ""
+        try:
+            parsed = datetime.strptime(str(created_at)[:19],
+                                       "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            return ""
+        return parsed.strftime("%b %Y")
+
     def _settings_page(app, user, wallet_key=None):
         """Render Settings. wallet_key is only ever passed by the
         export route after a password check — the GET never has it.
@@ -2377,6 +2392,17 @@ def register_routes(app: Flask) -> None:
             "SELECT id, credential_id, transports, created_at "
             "FROM passkey_credentials WHERE user_id = ? ORDER BY id DESC",
             (user["id"],)).fetchall()
+        # Passkeys popup (James, 2026-12-10): the template needs a
+        # short display name and a "Dec 2024" added date per
+        # credential. No device name is stored anywhere — the
+        # photo's "MacBook Pro" / "iPhone 15" cannot be shown, so
+        # each row is "Passkey <first 12 of credential_id>…" plus
+        # the real added date from created_at. Never invented.
+        passkey_rows = [{
+            "id": pk["id"],
+            "short_id": (pk["credential_id"] or "")[:12],
+            "added_on": _format_passkey_added(pk["created_at"]),
+        } for pk in passkeys]
         signing_bot = signing_bot_mod.get_signing_bot(_db(app),
                                                       user["id"])
         # Member-since date for the Account details popup: the real
@@ -2391,7 +2417,7 @@ def register_routes(app: Flask) -> None:
             has_recovery=bool(row["recovery_answer_hash"]),
             recovery_question=row["recovery_question"],
             recovery_hint=row["recovery_hint"],
-            passkeys=passkeys,
+            passkeys=passkey_rows,
             support_id=signing_bot["support_id"] if signing_bot else "",
             wallet_key=wallet_key or ""))
         if wallet_key:

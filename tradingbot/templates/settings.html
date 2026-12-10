@@ -34,7 +34,7 @@
       <span class="wallet-option-text"><b>Recovery question</b><small>Set or replace your recovery question</small></span>
       <span class="wallet-option-chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span>
     </a>
-    <a class="wallet-option-row" href="#passkeys">
+    <a class="wallet-option-row" href="#passkeys" data-passkeys-open>
       <span class="wallet-option-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
       <span class="wallet-option-text"><b>Passkeys</b><small>Sign in with fingerprint, face or PIN</small></span>
       <span class="wallet-option-chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span>
@@ -88,7 +88,7 @@
   {% if passkeys %}
   <ul>
     {% for pk in passkeys %}
-    <li>🔑 Passkey {{ pk.credential_id[:12] }}… — added {{ pk.created_at[:10] }}
+    <li>🔑 Passkey {{ pk.short_id }}…{% if pk.added_on %} — added {{ pk.added_on }}{% endif %}
       <form method="post" action="{{ url_for('passkey_delete', credential_row_id=pk.id) }}" style="display:inline">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <button class="btn ghost" type="submit">Remove</button>
@@ -99,8 +99,8 @@
   {% else %}
   <p class="muted">No passkeys registered yet.</p>
   {% endif %}
-  <button class="btn" type="button" id="passkey-register-btn">Register a passkey</button>
-  <p class="muted" id="passkey-status"></p>
+  <button class="btn" type="button" id="passkey-register-btn" data-passkey-register>Register a passkey</button>
+  <p class="muted passkey-status" id="passkey-status"></p>
 
   <h2 id="promo-code">Promo code</h2>
   <p class="muted">Have a promo code? Enter it here to add its trades to your balance.</p>
@@ -249,6 +249,63 @@
       </form>
     </div>
   </div>
+  {# Passkeys popup (James, 2026-12-10): the Passkeys row opens
+     this card instead of scrolling — same design language as the
+     Account details and Recovery Question popups (dark card, thin
+     gold border, red fox in a gold-ringed circle, SECURE •
+     PRIVATE • TRUSTED footer). USERNAME shows the signed-in
+     user's real username (display-only). YOUR PASSKEYS lists the
+     user's ACTUAL registered passkeys: no device name is stored
+     anywhere, so each row is "Passkey <first 12 of
+     credential_id>…" plus the real added date ("Added on Dec
+     2024") — the photo's "MacBook Pro" / "iPhone 15" never
+     appear, and the row icon is a generic key, never a laptop
+     or phone. The big yellow "+ Add Passkey" button starts the
+     app's existing WebAuthn registration (passkey.js). Press
+     and hold a row (~0.6s, touch or mouse) reveals a delete
+     confirm for that passkey only; a plain tap does nothing.
+     The popup opens ONLY from the Passkeys tap — no timer,
+     poll, or page load ever opens it. #}
+  <div id="passkeys-popup" class="account-popup" hidden>
+    <div class="account-popup-card" role="dialog" aria-modal="true" aria-label="Passkeys">
+      <button type="button" class="account-popup-close" data-passkeys-close aria-label="Close">✕</button>
+      <img src="{{ url_for('static', filename='fox-red-480.jpg') }}" alt="SolEntry fox" class="account-popup-fox">
+      <p class="account-popup-name">Passkeys</p>
+      <div class="account-popup-divider" aria-hidden="true"></div>
+      <span class="account-popup-label">Username</span>
+      <div class="passkeys-popup-username"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg><span>{{ username }}</span></div>
+      <div class="passkeys-popup-list-label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg><span>Your Passkeys</span></div>
+      {% if passkeys %}
+      <div class="passkeys-popup-list">
+        {% for pk in passkeys %}
+        <div class="passkeys-popup-item" data-passkey-item>
+          <div class="passkeys-popup-row" data-passkey-row data-passkey-id="{{ pk.id }}">
+            <span class="passkeys-popup-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg></span>
+            <span class="account-popup-text"><span class="account-popup-value">Passkey {{ pk.short_id }}…</span>{% if pk.added_on %}<span class="passkeys-popup-added"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>Added on {{ pk.added_on }}</span>{% endif %}</span>
+            <span class="passkeys-popup-shield" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg></span>
+          </div>
+          <div class="passkeys-popup-confirm" hidden>
+            <span>Delete this passkey?</span>
+            <form method="post" action="{{ url_for('passkey_delete', credential_row_id=pk.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button class="btn danger small" type="submit">Delete</button>
+            </form>
+            <button class="btn ghost small" type="button" data-passkey-cancel>Cancel</button>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p class="muted">No passkeys registered yet.</p>
+      {% endif %}
+      <button class="passkeys-popup-add" type="button" id="passkeys-popup-add-btn" data-passkey-register>+ Add Passkey</button>
+      <p class="muted passkey-status" id="passkeys-popup-status"></p>
+      <div class="account-popup-foot">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
+        <span>SECURE &nbsp;•&nbsp; PRIVATE &nbsp;•&nbsp; TRUSTED</span>
+      </div>
+    </div>
+  </div>
   <script nonce="{{ csp_nonce }}">
   (function () {
     var popup = document.getElementById('account-details-popup');
@@ -286,6 +343,70 @@
     popup.addEventListener('click', function (e) { if (e.target === popup) closePopup(); });
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape' && !popup.hidden) closePopup();
+    });
+  })();
+  (function () {
+    // Passkeys popup (James, 2026-12-10): same open/close as the
+    // other two popups, plus press-and-hold on a passkey row to
+    // reveal its delete confirm. A plain tap does nothing — the
+    // row has no click action. Long-press works for touch and
+    // mouse alike (pointer events, ~0.6s); the browser's own
+    // long-press menu is suppressed on the row, and lifting the
+    // finger early cancels. Only one confirm is open at a time;
+    // Cancel (or closing the popup) hides it again. Deleting
+    // submits the row's own form to the existing delete route —
+    // the route itself has no confirm, so this confirm bar is
+    // the guard against an accidental delete.
+    var popup = document.getElementById('passkeys-popup');
+    if (!popup) return;
+    var HOLD_MS = 600;
+    function openPopup(e) {
+      if (e) e.preventDefault();
+      popup.hidden = false;
+    }
+    function hideConfirms() {
+      popup.querySelectorAll('.passkeys-popup-confirm').forEach(function (c) {
+        c.hidden = true;
+      });
+      popup.querySelectorAll('[data-passkey-item]').forEach(function (item) {
+        item.classList.remove('passkeys-popup-holding');
+      });
+    }
+    function closePopup() { hideConfirms(); popup.hidden = true; }
+    document.querySelectorAll('[data-passkeys-open]').forEach(function (el) {
+      el.addEventListener('click', openPopup);
+    });
+    document.querySelectorAll('[data-passkeys-close]').forEach(function (el) {
+      el.addEventListener('click', closePopup);
+    });
+    popup.addEventListener('click', function (e) { if (e.target === popup) closePopup(); });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && !popup.hidden) closePopup();
+    });
+    popup.querySelectorAll('[data-passkey-cancel]').forEach(function (btn) {
+      btn.addEventListener('click', hideConfirms);
+    });
+    popup.querySelectorAll('[data-passkey-row]').forEach(function (row) {
+      var timer = null;
+      function cancelHold() {
+        if (timer !== null) { clearTimeout(timer); timer = null; }
+        row.closest('[data-passkey-item]').classList.remove('passkeys-popup-holding');
+      }
+      row.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+      row.addEventListener('pointerdown', function (e) {
+        if (e.button !== undefined && e.button !== 0) return;
+        cancelHold();
+        row.closest('[data-passkey-item]').classList.add('passkeys-popup-holding');
+        timer = setTimeout(function () {
+          timer = null;
+          hideConfirms();
+          row.closest('[data-passkey-item]').classList.remove('passkeys-popup-holding');
+          row.closest('[data-passkey-item]').querySelector('.passkeys-popup-confirm').hidden = false;
+        }, HOLD_MS);
+      });
+      row.addEventListener('pointerup', cancelHold);
+      row.addEventListener('pointerleave', cancelHold);
+      row.addEventListener('pointercancel', cancelHold);
     });
   })();
   </script>
