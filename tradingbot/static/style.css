@@ -124,6 +124,18 @@ h3 { font-size: 15px; margin: 14px 0 6px; }
 .account-popup-value { display: block; color: #fff; font-size: 17px; margin-top: 2px; overflow-wrap: anywhere; }
 .account-popup-foot { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 14px; padding-top: 14px; border-top: 1px solid rgba(255,179,0,.35); color: #ffd700; font-size: 12px; font-weight: 700; letter-spacing: 3px; white-space: nowrap; }
 .account-popup-foot svg { width: 18px; height: 18px; flex: 0 0 auto; }
+/* Recovery Question popup (James, 2026-12-10): same card as the
+   Account details popup, but with three editable fields. Save is
+   a yellow circular button top-left, styled just like the X close
+   button top-right — same 44px size, same gold ring — on the
+   opposite corner (James, 2026-12-10). It is the form's submit
+   button: tapping it saves and the redirect closes the popup,
+   while X closes without saving. Popup inputs get the photo's
+   rounder corners; the gold border and dark fill come from the
+   global input rules. */
+.recovery-popup-save { position: absolute; top: 12px; left: 12px; width: 44px; height: 44px; border: 2px solid #ffb300; border-radius: 50%; background: #000; color: #ffd700; font-size: 22px; line-height: 1; cursor: pointer; display: flex; align-items: center; justify-content: center; padding: 0; }
+.recovery-popup-save:active { background: #1a1a00; }
+#recovery-question-popup input[type=text], #recovery-question-popup input[type=password] { border-radius: 14px; }
 /* Jerry-can fuel button (2026-11-24): the Buy $GATE trigger in
    the fuel row is a gold jerry-can icon next to "trades left",
    not a wide button — it opens the same Buy $GATE popup. */

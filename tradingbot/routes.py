@@ -2487,7 +2487,12 @@ def register_routes(app: Flask) -> None:
         The answer is hashed with scrypt, like a password — never
         stored in plaintext, never logged. The question and hint are
         shown on the forgot-password page, so they must not give the
-        answer away."""
+        answer away. A blank answer keeps the current answer: the
+        stored answer is a one-way hash that can never be shown, so
+        the popup's answer field starts empty and only a typed
+        answer replaces it. A user with no recovery set up yet still
+        needs an answer, or there would be nothing to recover with.
+        """
         _csrf_check()
         user = _current_user(app)
         question = (request.form.get("question") or "").strip()
@@ -2496,18 +2501,30 @@ def register_routes(app: Flask) -> None:
         if not 3 <= len(question) <= 200:
             flash("The question must be 3-200 characters.")
             return redirect(url_for("settings"))
-        if not answer or len(answer) > 200:
-            flash("The answer must not be empty (max 200 characters).")
-            return redirect(url_for("settings"))
         if len(hint) > 200:
             flash("The hint must be at most 200 characters.")
             return redirect(url_for("settings"))
-        salt, answer_hash = hash_password(answer)
-        _db(app).execute(
-            "UPDATE users SET recovery_question = ?, "
-            "recovery_answer_hash = ?, recovery_answer_salt = ?, "
-            "recovery_hint = ? WHERE id = ?",
-            (question, answer_hash, salt, hint, user["id"]))
+        if answer:
+            if len(answer) > 200:
+                flash("The answer must not be empty (max 200 characters).")
+                return redirect(url_for("settings"))
+            salt, answer_hash = hash_password(answer)
+            _db(app).execute(
+                "UPDATE users SET recovery_question = ?, "
+                "recovery_answer_hash = ?, recovery_answer_salt = ?, "
+                "recovery_hint = ? WHERE id = ?",
+                (question, answer_hash, salt, hint, user["id"]))
+        else:
+            row = _db(app).execute(
+                "SELECT recovery_answer_hash FROM users WHERE id = ?",
+                (user["id"],)).fetchone()
+            if not row or not row["recovery_answer_hash"]:
+                flash("The answer must not be empty (max 200 characters).")
+                return redirect(url_for("settings"))
+            _db(app).execute(
+                "UPDATE users SET recovery_question = ?, "
+                "recovery_hint = ? WHERE id = ?",
+                (question, hint, user["id"]))
         _db(app).commit()
         _log(app, user["id"], "recovery_question",
              "Recovery question set.")

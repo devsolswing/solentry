@@ -29,7 +29,7 @@
       <span class="wallet-option-text"><b>Account details</b><small>Your username and signing bot ID</small></span>
       <span class="wallet-option-chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span>
     </a>
-    <a class="wallet-option-row" href="#recovery-question">
+    <a class="wallet-option-row" href="#recovery-question" data-recovery-question-open>
       <span class="wallet-option-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></span>
       <span class="wallet-option-text"><b>Recovery question</b><small>Set or replace your recovery question</small></span>
       <span class="wallet-option-chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span>
@@ -77,10 +77,11 @@
   <form method="post" action="{{ url_for('settings_recovery_question') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label>Question<input name="question" required maxlength="200" placeholder="What was the name of your first pet?" value="{{ recovery_question }}"></label>
-    <label>Answer<input name="answer" required maxlength="200" autocomplete="off" placeholder="Your answer (only you know it)"></label>
+    <label>Answer<input name="answer" type="password" maxlength="200" autocomplete="off" placeholder="{% if has_recovery %}Leave blank to keep your current answer{% else %}Your answer (only you know it){% endif %}"></label>
     <label>Hint (optional — shown with the question)<input name="hint" maxlength="200" placeholder="e.g. the dog from 2015" value="{{ recovery_hint }}"></label>
     <button class="btn big" type="submit">Save recovery question</button>
   </form>
+  <p class="muted">Leave the answer blank to keep your current answer — only a typed answer replaces it.</p>
 
   <h2 id="passkeys">Passkeys</h2>
   <p class="muted">A passkey lets you sign in with your phone's fingerprint, face, or PIN instead of typing your password. Your password still works too. The private key never leaves your device — only the public key is stored here.</p>
@@ -198,6 +199,56 @@
       </div>
     </div>
   </div>
+
+  {# Recovery Question popup (James, 2026-12-10): the Recovery
+     question row opens this card instead of scrolling — same
+     design language as the Account details popup (dark card,
+     thin gold border, red fox in a gold-ringed circle,
+     SECURE • PRIVATE • TRUSTED footer), but with three
+     changeable fields: Question, Hint, Answer. Every value is
+     the signed-in user's real data: the stored question and hint
+     are pre-filled; the answer field starts EMPTY because the
+     stored answer is a one-way scrypt hash that can never be
+     displayed — a blank save keeps the current answer, a typed
+     answer replaces it (same route as the inline form below).
+     The photo's "What is your favorite childhood pet?" /
+     "Think of the animal you had when you were 8" never appear.
+     Save is a yellow circular button top-left, styled like the
+     X close button top-right (James, 2026-12-10): tapping Save
+     submits the form (the redirect closes the popup); X,
+     overlay tap, or Escape closes without saving. The popup
+     opens ONLY from the Recovery question tap — no timer, poll,
+     or page load ever opens it. #}
+  <div id="recovery-question-popup" class="account-popup" hidden>
+    <div class="account-popup-card" role="dialog" aria-modal="true" aria-label="Recovery Question">
+      <form method="post" action="{{ url_for('settings_recovery_question') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="recovery-popup-save" aria-label="Save recovery question">✓</button>
+        <button type="button" class="account-popup-close" data-recovery-question-close aria-label="Close">✕</button>
+        <img src="{{ url_for('static', filename='fox-red-480.jpg') }}" alt="SolEntry fox" class="account-popup-fox">
+        <p class="account-popup-name">Recovery Question</p>
+        <div class="account-popup-divider" aria-hidden="true"></div>
+        <div class="account-popup-rows">
+          <div class="account-popup-row">
+            <span class="account-popup-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><text x="12" y="16" text-anchor="middle" font-size="11" font-weight="700" fill="currentColor" stroke="none">?</text></svg></span>
+            <span class="account-popup-text"><label class="account-popup-label" for="recovery-popup-question">Question</label><input id="recovery-popup-question" name="question" type="text" required maxlength="200" placeholder="What was the name of your first pet?" value="{{ recovery_question }}"></span>
+          </div>
+          <div class="account-popup-row">
+            <span class="account-popup-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.4 1 2.3h6c0-.9.4-1.8 1-2.3A7 7 0 0 0 12 2z"/></svg></span>
+            <span class="account-popup-text"><label class="account-popup-label" for="recovery-popup-hint">Hint</label><input id="recovery-popup-hint" name="hint" type="text" maxlength="200" placeholder="e.g. the dog from 2015" value="{{ recovery_hint }}"></span>
+          </div>
+          <div class="account-popup-row">
+            <span class="account-popup-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
+            <span class="account-popup-text"><label class="account-popup-label" for="recovery-popup-answer">Answer</label><input id="recovery-popup-answer" name="answer" type="password" maxlength="200" autocomplete="off" placeholder="{% if has_recovery %}Leave blank to keep your current answer{% else %}Your answer (only you know it){% endif %}"></span>
+          </div>
+        </div>
+        <div class="account-popup-foot">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
+          <span>SECURE &nbsp;•&nbsp; PRIVATE &nbsp;•&nbsp; TRUSTED</span>
+        </div>
+      </form>
+    </div>
+  </div>
   <script nonce="{{ csp_nonce }}">
   (function () {
     var popup = document.getElementById('account-details-popup');
@@ -211,6 +262,25 @@
       el.addEventListener('click', openPopup);
     });
     document.querySelectorAll('[data-account-details-close]').forEach(function (el) {
+      el.addEventListener('click', closePopup);
+    });
+    popup.addEventListener('click', function (e) { if (e.target === popup) closePopup(); });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && !popup.hidden) closePopup();
+    });
+  })();
+  (function () {
+    var popup = document.getElementById('recovery-question-popup');
+    if (!popup) return;
+    function openPopup(e) {
+      if (e) e.preventDefault();
+      popup.hidden = false;
+    }
+    function closePopup() { popup.hidden = true; }
+    document.querySelectorAll('[data-recovery-question-open]').forEach(function (el) {
+      el.addEventListener('click', openPopup);
+    });
+    document.querySelectorAll('[data-recovery-question-close]').forEach(function (el) {
       el.addEventListener('click', closePopup);
     });
     popup.addEventListener('click', function (e) { if (e.target === popup) closePopup(); });
