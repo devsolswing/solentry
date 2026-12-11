@@ -310,30 +310,32 @@ def sparkline_points_for_coin(coin_id: str, is_mint: bool = False,
         return []
 
 
-def fetch_chain_token_balances(rpc, pubkey: str) -> tuple[list, bool, bool]:
-    """Token balances the wallet actually holds on-chain.
+def fetch_chain_token_balances_detailed(rpc, pubkey: str):
+    """Token balances the wallet actually holds on-chain, plus
+    which token programs answered.
 
     Reads `getTokenAccountsByOwner` (parsed) for the legacy SPL
     Token program and Token-2022, and returns
-    ([{mint, amount (base units), decimals, ui_amount}], ok,
-    complete) with zero balances skipped. `ok` is False only when
-    BOTH program reads failed (the chain was unreachable) — a
-    partial read still reports ok=True with the balances it could
-    read. `complete` is True only when BOTH program reads answered:
-    only a complete read proves a coin is really gone, so the
-    caller may drop DB rows the chain does not list only when
-    complete is True; on a partial read it must keep them (a
-    flaky Token-2022 read must never hide Gate). Total failure
-    returns ([], False, False). `rpc` is the app's SolanaRpcClient
-    (anything with a `_call(method, params)`). A program that
-    errors is skipped. Amounts come from the chain only — never
-    from the app's DB.
+    ([{mint, amount (base units), decimals, ui_amount}],
+    ok, answered) with zero balances skipped. `ok` is False only
+    when BOTH program reads failed (the chain was unreachable) —
+    a partial read still reports ok=True with the balances it
+    could read. `answered` is the set of program ids that
+    answered: only when BOTH answered does the caller know a
+    missing coin is really gone; when exactly one answered, the
+    caller may still drop coins that belong to the answered
+    program (see reconcile_holdings) — a coin under the failed
+    program stays listed, because that read said nothing about
+    it. Total failure returns ([], False, set()). `rpc` is the
+    app's SolanaRpcClient (anything with a `_call(method,
+    params)`). A program that errors is skipped. Amounts come
+    from the chain only — never from the app's DB.
     """
     if rpc is None or not pubkey:
-        return [], False, False
+        return [], False, set()
     out: dict = {}
     ok = False
-    answered = 0
+    answered: set = set()
     for program_id in (TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID):
         try:
             result = rpc._call(
@@ -343,7 +345,7 @@ def fetch_chain_token_balances(rpc, pubkey: str) -> tuple[list, bool, bool]:
         except Exception:
             continue
         ok = True
-        answered += 1
+        answered.add(program_id)
         for acct in (result or {}).get("value") or []:
             try:
                 info = (acct.get("account", {}).get("data", {})
@@ -367,11 +369,80 @@ def fetch_chain_token_balances(rpc, pubkey: str) -> tuple[list, bool, bool]:
                     entry["amount"] += amount
             except (TypeError, ValueError, AttributeError):
                 continue
-    return [out[k] for k in sorted(out)], ok, answered == 2
+    return [out[k] for k in sorted(out)], ok, answered
+
+
+def fetch_chain_token_balances(rpc, pubkey: str) -> tuple[list, bool, bool]:
+    """Token balances the wallet actually holds on-chain.
+
+    Returns ([{mint, amount (base units), decimals, ui_amount}],
+    ok, complete) with zero balances skipped. `ok` is False only
+    when BOTH program reads failed (the chain was unreachable) —
+    a partial read still reports ok=True with the balances it
+    could read. `complete` is True only when BOTH program reads
+    answered: only a complete read proves a coin is really gone,
+    so the caller may drop DB rows the chain does not list only
+    when complete is True; on a partial read it must keep them (a
+    flaky Token-2022 read must never hide Gate). Total failure
+    returns ([], False, False). `rpc` is the app's SolanaRpcClient
+    (anything with a `_call(method, params)`). A program that
+    errors is skipped. Amounts come from the chain only — never
+    from the app's DB.
+    """
+    balances, ok, answered = fetch_chain_token_balances_detailed(
+        rpc, pubkey)
+    return balances, ok, len(answered) == 2
+
+
+# A mint's token program never changes (the mint account's owner
+# is fixed at creation), so once a mint is attributed it stays
+# attributed for the life of the process. The cache only ever
+# holds successful lookups — a failed lookup is never cached, so
+# a transient RPC failure is retried on the next render instead
+# of remembered as "unknown".
+_mint_program_cache: dict = {}
+
+
+def mint_token_programs(rpc, mints, cache=None) -> dict:
+    """Which token program owns each mint: {mint: program_id}.
+
+    A mint's token accounts live under exactly one program — the
+    program that owns the mint account — so the mint account's
+    owner (one batched getMultipleAccounts call) attributes it.
+    Mints whose account cannot be read (no account, RPC failure,
+    or an rpc without the call) are left out: unknown means "keep
+    the row", never "drop it". Never raises.
+    """
+    if cache is None:
+        cache = _mint_program_cache
+    wanted = []
+    for mint in dict.fromkeys(mints or []):
+        if not mint:
+            continue
+        if mint in cache:
+            continue
+        wanted.append(mint)
+    if wanted:
+        try:
+            infos = rpc.get_multiple_accounts(wanted)
+        except Exception:
+            infos = {}
+        for mint in wanted:
+            try:
+                info = (infos or {}).get(mint)
+            except Exception:
+                info = None
+            owner = (info or {}).get("owner") or ""
+            if owner in (TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID):
+                cache[mint] = owner
+    return {m: cache[m] for m in dict.fromkeys(mints or [])
+            if m in cache}
 
 
 def reconcile_holdings(db_rows, chain_balances,
-                       chain_complete: bool = False) -> list:
+                       chain_complete: bool = False,
+                       answered_programs=None,
+                       program_for_mint=None) -> list:
     """Merge the DB's recorded holdings with the chain's truth.
 
     `db_rows` is [{coin_id, amount, avg_price}] (the app's record,
@@ -386,8 +457,15 @@ def reconcile_holdings(db_rows, chain_balances,
     so it leaves the holdings list the moment its balance hits 0.
     When it is False (partial or failed read), DB rows the chain
     does not list are kept as-is — a partial chain read must never
-    hide a holding. Returns [{coin_id, amount, avg_price,
-    on_chain_only}] sorted by coin.
+    hide a holding — with one narrowing: when exactly one program
+    answered (`answered_programs`, a set of program ids) and the
+    caller's `program_for_mint` ({mint: program_id}) attributes a
+    missing DB row to that answered program, the row is dropped
+    too: the answered program's read lists every account it owns,
+    so a coin under it with no account is really gone. A row under
+    the failed program, or one whose program is unknown, is kept —
+    that read said nothing about it. Returns [{coin_id, amount,
+    avg_price, on_chain_only}] sorted by coin.
     """
     merged: dict = {}
     for row in db_rows or []:
@@ -422,6 +500,21 @@ def reconcile_holdings(db_rows, chain_balances,
                     if b.get("mint")}
         for coin_id in list(merged):
             if coin_id not in on_chain:
+                del merged[coin_id]
+    elif answered_programs is not None and len(answered_programs) == 1 \
+            and program_for_mint:
+        # Exactly one program answered: a DB row the chain does
+        # not list is dropped only when it belongs to the answered
+        # program — that read lists every account the program owns,
+        # so the coin is really gone. Rows under the failed program
+        # (or of unknown program) stay: that read said nothing
+        # about them, and a partial read must never hide a holding.
+        answered = next(iter(answered_programs))
+        on_chain = {b.get("mint") for b in chain_balances or []
+                    if b.get("mint")}
+        for coin_id in list(merged):
+            if coin_id not in on_chain \
+                    and program_for_mint.get(coin_id) == answered:
                 del merged[coin_id]
     return [merged[k] for k in sorted(merged)]
 

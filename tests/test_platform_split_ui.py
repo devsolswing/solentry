@@ -48,6 +48,8 @@ from tradingbot.silent_loop import default_real_executor, run_once
 from tradingbot.security import wipe_secret
 from tradingbot.wallet_keys import decrypt_wallet_secret
 from tradingbot.solana import (
+    TOKEN_2022_PROGRAM,
+    TOKEN_PROGRAM,
     base58_encode,
     ed25519_publickey_from_seed,
     generate_keypair,
@@ -669,12 +671,14 @@ class TestCoinDetail(SplitBase):
 
         def fake_chain_balances(rpc, pubkey):
             return ([{"mint": BONDING_MINT, "amount": "1000000000",
-                      "ui_amount": 1000000000.0}], True)
+                      "ui_amount": 1000000000.0}], True,
+                    {TOKEN_PROGRAM, TOKEN_2022_PROGRAM})
 
         with mock.patch.object(routes, "is_curve_complete",
                                return_value=False), \
-                mock.patch.object(routes, "fetch_chain_token_balances",
-                                  side_effect=fake_chain_balances), \
+                mock.patch.object(
+                    routes, "fetch_chain_token_balances_detailed",
+                    side_effect=fake_chain_balances), \
                 mock.patch.object(routes, "execute_jupiter_swap") \
                 as jup_exec, \
                 mock.patch.object(routes, "execute_real_trade",
@@ -703,12 +707,14 @@ class TestCoinDetail(SplitBase):
         self.db.commit()
         def fake_chain_balances(rpc, pubkey):
             return ([{"mint": GRAD_MINT, "amount": "1000000000",
-                      "ui_amount": 1000000000.0}], True)
+                      "ui_amount": 1000000000.0}], True,
+                    {TOKEN_PROGRAM, TOKEN_2022_PROGRAM})
 
         with mock.patch.object(routes, "is_curve_complete",
                                return_value=True), \
-                mock.patch.object(routes, "fetch_chain_token_balances",
-                                  side_effect=fake_chain_balances), \
+                mock.patch.object(
+                    routes, "fetch_chain_token_balances_detailed",
+                    side_effect=fake_chain_balances), \
                 mock.patch.object(
                     routes, "execute_jupiter_swap",
                     return_value={"status": "executed",
@@ -750,12 +756,14 @@ class TestCoinDetail(SplitBase):
 
         def fake_chain_balances(rpc, pubkey):
             return ([{"mint": mint, "amount": "1000000000",
-                      "ui_amount": 1000000000.0}], True)
+                      "ui_amount": 1000000000.0}], True,
+                    {TOKEN_PROGRAM, TOKEN_2022_PROGRAM})
 
         with mock.patch.object(routes, "is_curve_complete",
                                return_value=False), \
-                mock.patch.object(routes, "fetch_chain_token_balances",
-                                  side_effect=fake_chain_balances), \
+                mock.patch.object(
+                    routes, "fetch_chain_token_balances_detailed",
+                    side_effect=fake_chain_balances), \
                 mock.patch.object(routes, "execute_jupiter_swap") \
                 as jup_exec, \
                 mock.patch.object(routes, "execute_real_trade",
@@ -795,12 +803,14 @@ class TestCoinDetail(SplitBase):
 
         def fake_chain_balances(rpc, pubkey):
             return ([{"mint": mint, "amount": "1000000000",
-                      "ui_amount": 1000000000.0}], True)
+                      "ui_amount": 1000000000.0}], True,
+                    {TOKEN_PROGRAM, TOKEN_2022_PROGRAM})
 
         with mock.patch.object(routes, "is_curve_complete",
                                return_value=False), \
-                mock.patch.object(routes, "fetch_chain_token_balances",
-                                  side_effect=fake_chain_balances), \
+                mock.patch.object(
+                    routes, "fetch_chain_token_balances_detailed",
+                    side_effect=fake_chain_balances), \
                 mock.patch.object(routes, "execute_jupiter_swap") \
                 as jup_exec, \
                 mock.patch.object(routes, "execute_real_trade",

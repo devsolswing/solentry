@@ -33,7 +33,8 @@ from unittest import mock
 import tradingbot.prices as prices
 import tradingbot.routes as routes
 from helpers import csrf, grant_fuel, login, make_client, signup
-from tradingbot.solana import generate_keypair
+from tradingbot.solana import (TOKEN_2022_PROGRAM, TOKEN_PROGRAM,
+                               generate_keypair)
 
 DEST = "11111111111111111111111111111111"
 
@@ -527,12 +528,14 @@ class TestDetailTradingMint(HomeBase):
 
         def fake_chain_balances(rpc, pubkey):
             return ([{"mint": mint, "amount": "1000000000",
-                      "ui_amount": 1000000000.0}], True)
+                      "ui_amount": 1000000000.0}], True,
+                    {TOKEN_PROGRAM, TOKEN_2022_PROGRAM})
 
         with mock.patch.object(routes, "execute_real_trade",
                                fake_execute), \
-                mock.patch.object(routes, "fetch_chain_token_balances",
-                                  side_effect=fake_chain_balances), \
+                mock.patch.object(
+                    routes, "fetch_chain_token_balances_detailed",
+                    side_effect=fake_chain_balances), \
                 mock.patch.object(routes, "is_curve_complete",
                                   return_value=False), \
                 mock.patch.object(

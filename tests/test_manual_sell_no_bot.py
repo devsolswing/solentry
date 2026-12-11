@@ -29,7 +29,8 @@ import tradingbot.jupiter as jupiter_mod
 import tradingbot.routes as routes
 from helpers import csrf, grant_fuel, login, make_client, signup
 from tradingbot import gate_fuel as gate_fuel_mod
-from tradingbot.solana import generate_keypair, sol_to_lamports
+from tradingbot.solana import (TOKEN_2022_PROGRAM, TOKEN_PROGRAM,
+                               generate_keypair, sol_to_lamports)
 
 GRAD_MINT = "Grad1111111111111111111111111111111111111111"
 BONDING_MINT = "Bond1111111111111111111111111111111111111111"
@@ -164,12 +165,14 @@ class ManualSellBase(unittest.TestCase):
 
         def fake_chain_balances(rpc, pubkey):
             return ([{"mint": mint, "amount": "1000000000",
-                      "ui_amount": 1000000000.0}], True)
+                      "ui_amount": 1000000000.0}], True,
+                    {TOKEN_PROGRAM, TOKEN_2022_PROGRAM})
 
         with mock.patch.object(routes, "is_curve_complete",
                                return_value=curve_complete), \
-                mock.patch.object(routes, "fetch_chain_token_balances",
-                                  side_effect=fake_chain_balances), \
+                mock.patch.object(
+                    routes, "fetch_chain_token_balances_detailed",
+                    side_effect=fake_chain_balances), \
                 mock.patch.object(routes, "execute_jupiter_swap") \
                 as jup_exec, \
                 mock.patch.object(routes, "execute_real_trade",

@@ -31,6 +31,7 @@ from helpers import csrf, grant_fuel, make_client, signup
 from test_buy_flow_batch1 import GATE, _start_route_mocks
 from tradingbot.executor import _skip, fix_for_skip_reason
 from tradingbot.routes import _trade_failure_lines
+from tradingbot.solana import TOKEN_2022_PROGRAM, TOKEN_PROGRAM
 
 
 class TestFixGuidance(unittest.TestCase):
@@ -221,12 +222,14 @@ class TestBatch2RealSellFailure(_Batch2RouteBase):
     def _mocked_sell(self, mint, form, executor_result):
         def fake_chain_balances(rpc, pubkey):
             return ([{"mint": mint, "amount": "1000000000",
-                      "ui_amount": 1000000000.0}], True)
+                      "ui_amount": 1000000000.0}], True,
+                    {TOKEN_PROGRAM, TOKEN_2022_PROGRAM})
 
         with mock.patch.object(routes, "is_curve_complete",
                                return_value=False), \
-                mock.patch.object(routes, "fetch_chain_token_balances",
-                                  side_effect=fake_chain_balances), \
+                mock.patch.object(
+                    routes, "fetch_chain_token_balances_detailed",
+                    side_effect=fake_chain_balances), \
                 mock.patch.object(routes, "execute_jupiter_swap"), \
                 mock.patch.object(routes, "execute_real_trade",
                                   return_value=executor_result):

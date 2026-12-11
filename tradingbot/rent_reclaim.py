@@ -129,7 +129,10 @@ def plan_reclaim(client, wallet_pubkey: str, price_for_mint) -> dict:
     what the user sees).
 
     Returns {"empty": [...], "burn": [...], "skipped_unpriced":
-    [...], "items": [...], "total_rent_lamports",
+    [...], "items": [...], "accounts": [...] (every token account
+    the fresh read found, landed or not — the confirm step uses it
+    to tell whether a reclaimed mint still has a live account
+    elsewhere), "total_rent_lamports",
     "total_rent_sol", "ata_creation_lamports",
     "estimated_fee_lamports", "net_lamports", "net_sol",
     "tx_count"}. An item is {"kind": "close"|"burn", "account",
@@ -234,6 +237,7 @@ def plan_reclaim(client, wallet_pubkey: str, price_for_mint) -> dict:
     net = total_rent - ata_creation - fees
     return {"empty": empty, "burn": burn,
             "skipped_unpriced": skipped_unpriced, "items": items,
+            "accounts": accounts,
             "total_rent_lamports": total_rent,
             "total_rent_sol": lamports_to_sol(total_rent),
             "ata_creation_lamports": ata_creation,

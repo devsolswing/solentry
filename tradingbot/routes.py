@@ -73,7 +73,8 @@ from .prices import clear_price_cache
 from .pumpfun import bonding_curve_pda, parse_bonding_curve
 from .builderbot import list_adjustments
 from .home_holdings import (change_pct_from_points, enrich_row,
-                            fetch_chain_token_balances, fmt_price_sig,
+                            fetch_chain_token_balances_detailed,
+                            fmt_price_sig, mint_token_programs,
                             reconcile_holdings, resolve_token_image,
                             sparkline_1h_change_pct,
                             sparkline_points_1h, sparkline_svg,
@@ -546,10 +547,28 @@ def _reconciled_real_holdings(app, db, user_id: int) -> tuple[list, bool, bool]:
         if not wallet:
             return db_rows, True, False
         client = rpc_client_for_url(_cfg(app), _cfg(app).rpc_url)
-        chain, chain_ok, chain_complete = fetch_chain_token_balances(
+        chain, chain_ok, answered = fetch_chain_token_balances_detailed(
             client, wallet["pubkey"])
+        chain_complete = len(answered) == 2
+        program_for_mint = None
+        if not chain_complete and len(answered) == 1:
+            # Exactly one token program answered: a DB row for a
+            # coin under the answered program that the chain does
+            # not list is really gone, so attribute the missing
+            # coins (one batched mint-owner read) and let the
+            # reconciliation drop just those. A coin under the
+            # failed program keeps its row — that read said
+            # nothing about it.
+            chain_mints = {b.get("mint") for b in chain
+                           if b.get("mint")}
+            missing = [row["coin_id"] for row in db_rows
+                       if row["coin_id"] not in chain_mints]
+            if missing:
+                program_for_mint = mint_token_programs(client, missing)
         return reconcile_holdings(
-            db_rows, chain, chain_complete=chain_complete), chain_ok, \
+            db_rows, chain, chain_complete=chain_complete,
+            answered_programs=answered,
+            program_for_mint=program_for_mint), chain_ok, \
             chain_complete
     except Exception:
         return db_rows, False, False
@@ -593,6 +612,73 @@ def _remove_real_holding(db, user_id: int, mint: str,
                    "WHERE user_id = ? AND coin_id = ?",
                    (remaining, user_id, mint))
     db.commit()
+
+
+def _drop_closed_holdings(db, user_id: int, accounts: list,
+                          landed: list) -> None:
+    """Delete real holdings rows for mints whose token accounts
+    all closed in a reclaim (real mode only).
+
+    `accounts` is the fresh chain read behind the reclaim plan
+    (every token account the wallet owned, landed or not) and
+    `landed` is the items whose close/burn transactions actually
+    confirmed. A mint is dropped only when NO account for it
+    outside the landed set still holds tokens — the account is
+    closed on-chain, so the holding is genuinely gone, not an
+    inference from a failed read. That covers both reclaim kinds:
+    a burned holding whose DB row survived as float dust after
+    the burn subtraction, and a closed empty account whose DB row
+    was never touched at all (a sell's dust remainder, or a
+    holding sold outside the app). A mint with another live
+    account keeps its rows — the holding survives there. Bot
+    positions for a dropped mint go too (mode='real' only), with
+    their scanner watches cleared like a full sell. Paper rows
+    are never touched: reclaim runs on the real wallet only.
+    Never raises — a bookkeeping failure must never break a
+    reclaim that already landed."""
+    if not landed:
+        return
+    try:
+        landed_accounts = {i.get("account") for i in landed
+                           if i.get("account")}
+        remaining: dict = {}
+        for acct in accounts or []:
+            if (acct or {}).get("account") in landed_accounts:
+                continue
+            mint = (acct or {}).get("mint")
+            if not mint:
+                continue
+            try:
+                amount = int((acct or {}).get("amount") or 0)
+            except (TypeError, ValueError):
+                amount = 0
+            remaining[mint] = remaining.get(mint, 0) + amount
+        gone = sorted({i.get("mint") for i in landed if i.get("mint")
+                       and remaining.get(i["mint"], 0) == 0})
+        if not gone:
+            return
+        try:
+            from .scanner import clear_watches
+        except Exception:
+            clear_watches = None
+        for mint in gone:
+            db.execute("DELETE FROM real_holdings WHERE user_id = ? "
+                       "AND coin_id = ?", (user_id, mint))
+            rows = db.execute(
+                "SELECT id, bot_id FROM bot_positions "
+                "WHERE user_id = ? AND coin_id = ? AND mode = 'real'",
+                (user_id, mint)).fetchall()
+            for row in rows:
+                db.execute("DELETE FROM bot_positions WHERE id = ?",
+                           (row["id"],))
+                if clear_watches is not None:
+                    try:
+                        clear_watches(db, row["bot_id"], mint)
+                    except Exception:
+                        pass
+        db.commit()
+    except Exception:
+        return
 
 
 def _shrink_bot_positions(db, user_id: int, coin: str, amount: float,
@@ -5159,24 +5245,57 @@ def register_routes(app: Flask) -> None:
                 False, coin_id_resolved, label)
         # Live-balance pre-check: the sell is validated against
         # the wallet's actual on-chain balance for the mint — the
-        # chain is the truth for how much can be sold. If the
-        # chain read fails, the DB total stands and the executor
-        # enforces live. Never sell a guessed amount.
+        # chain is the truth for how much can be sold. The read
+        # reports which token programs answered: a mint absent
+        # from the list is really gone (balance 0) only when its
+        # program answered. A mint under a program that never
+        # answered cannot be judged from this read, so the check
+        # leaves it alone and the sell falls through to the
+        # executor, which enforces live and refuses plainly when
+        # it cannot read the balance either. A read that fails
+        # outright refuses the sell — never sell a guessed amount.
+        # (The old code unpacked 2 values from
+        # fetch_chain_token_balances, which returns 3: every real
+        # sell raised ValueError inside this try/except and the
+        # check never ran at all.)
         chain_amount = None
+        chain_read_failed = False
         try:
             wallet = _wallet(app, user["id"])
             if wallet:
-                chain, chain_ok = fetch_chain_token_balances(
-                    rpc_client_for_config(_cfg(app)), wallet["pubkey"])
-                if chain_ok:
-                    chain_amount = 0.0
-                    for entry in chain:
+                rpc_live = rpc_client_for_config(_cfg(app))
+                balances, chain_ok, answered = \
+                    fetch_chain_token_balances_detailed(
+                        rpc_live, wallet["pubkey"])
+                if not chain_ok:
+                    chain_read_failed = True
+                else:
+                    for entry in balances:
                         if entry.get("mint") == coin_id_resolved:
                             chain_amount = float(
                                 entry.get("ui_amount") or 0)
                             break
+                    if chain_amount is None:
+                        if len(answered) == 2:
+                            chain_amount = 0.0
+                        else:
+                            programs = mint_token_programs(
+                                rpc_live, [coin_id_resolved])
+                            if programs.get(coin_id_resolved) \
+                                    in answered:
+                                chain_amount = 0.0
+                            # Else: this read says nothing about
+                            # the mint — fall through to the
+                            # executor, which enforces live.
         except Exception:
-            chain_amount = None
+            chain_read_failed = True
+        if chain_read_failed:
+            return _coin_result(
+                "Nothing was sold",
+                ["Your live on-chain balance couldn't be read right "
+                 "now, so the sell can't be checked against it. "
+                 "Try again in a moment."],
+                False, coin_id_resolved, label)
         if chain_amount is not None and amount > chain_amount:
             return _coin_result(
                 "Nothing was sold",
@@ -5486,7 +5605,10 @@ def register_routes(app: Flask) -> None:
         enforce_fuel_gate is never called here — a user at 0 fuel
         can still reclaim rent, and reclaiming never turns bots
         off. Burned holdings leave real_holdings so the coins
-        list no longer shows them."""
+        list no longer shows them, and so do holdings whose
+        account was closed empty — a reclaim that closes an
+        account drops that mint's real rows (and its real bot
+        positions) when no live account for it remains."""
         _csrf_check()
         user = _current_user(app)
         db = _db(app)
@@ -5580,6 +5702,15 @@ def register_routes(app: Flask) -> None:
         for item in burned:
             _remove_real_holding(db, user["id"], item["mint"],
                                  item["ui_amount"])
+        # The accounts are closed on-chain, so any DB row for a
+        # reclaimed mint with no live account left is a ghost:
+        # a burn's float-dust remainder, or a closed empty
+        # account's row that was never touched. Drop those rows
+        # (and their real bot positions) so the coins list shows
+        # only coins actually held. A mint with another live
+        # account keeps its rows.
+        _drop_closed_holdings(db, user["id"],
+                              plan.get("accounts") or [], landed)
         if landed:
             _log(app, user["id"], "rent_reclaim",
                  f"Reclaimed {lamports_to_sol(reclaimed):.5f} SOL: "
