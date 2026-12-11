@@ -102,7 +102,7 @@ import websocket
 from .prices import get_sol_price_usd
 from .pumpfun import (bonding_curve_pda, curve_spot_price_sol,
                       parse_bonding_curve)
-from .solana import base58_encode, rpc_client_for_config
+from .solana import RpcError, base58_encode, rpc_client_for_config
 
 log = logging.getLogger("tradingbot.streaming")
 
@@ -186,6 +186,10 @@ ACCOUNT_DATA_SILENCE_SECONDS = 60.0
 # and desired mints are unpriceable, log this loudly at most once
 # per interval (the 30s refresh would otherwise spam it).
 EMPTY_SET_ALARM_SECONDS = 120.0
+# Slot notifications arrive about every 400ms and are never
+# logged per-slot (too noisy); an activity summary is logged at
+# most this often so the next silence is diagnosable.
+SLOT_ACTIVITY_LOG_SECONDS = 300.0
 
 # --- defaults (Remy defaults, James's call — see MANIFEST) --------
 # Ping every 30s: Helius's 10-minute inactivity timer is why the
@@ -452,22 +456,72 @@ def _parse_pumpswap_pool_accounts(accounts, mint: str) -> dict | None:
     return None
 
 
+# Negative cache for the pull path's pool discovery. The
+# stream has its own per-mint backoff (_pool_lookup_next_retry);
+# the pull path (chain_price_usd_for_mints, called by the silent
+# loop every cycle and by /tick) had none, and re-attempting a
+# failed PumpSwap discovery every ~50s for every unpriced mint
+# was the engine of the Dec 10 retry storm (~1,390 rejections
+# in 125 min). Entries expire after POOL_LOOKUP_RETRY_SECONDS,
+# the same window as the stream backoff. Genuine no-pool results
+# are cached too (a pool appearing within the window is picked
+# up on the next attempt after expiry). chain_dead_coin_reason
+# bypasses this cache by design: the fail-closed dead-coin
+# check must read fresh at sell time.
+_POOL_LOOKUP_NEGATIVE: dict = {}
+_POOL_LOOKUP_NEGATIVE_LOCK = threading.Lock()
+
+
+def _clear_pool_lookup_cache():
+    """Forget every negative pool lookup (tests only)."""
+    with _POOL_LOOKUP_NEGATIVE_LOCK:
+        _POOL_LOOKUP_NEGATIVE.clear()
+
+
 def find_pumpswap_pool(client, mint: str) -> dict | None:
     """A graduated mint's PumpSwap pool, through Helius alone:
-    getProgramAccounts on the PumpSwap AMM program with a memcmp
-    filter on the pool's baseMint. Returns {"pool", "base_vault",
-    "quote_vault", "base_decimals", "quote_decimals"}, or None
-    when no pool is found or the data does not parse. Raises
-    PoolLookupError when an RPC read itself fails. None means "no
-    data" for this coin — never a guessed pool. A pump.fun
-    graduation creates one pool per mint.
+    getProgramAccountsV2 on the PumpSwap AMM program with a memcmp
+    filter on the pool's baseMint (v2 with pagination is the only
+    way Helius will scan a program this large — v1 answers
+    -32600 "Too many accounts requested ... Please use
+    getProgramAccountsV2 with pagination"; a node that does not
+    implement v2 answers -32601 and the v1 call is used instead).
+    Returns {"pool", "base_vault", "quote_vault",
+    "base_decimals", "quote_decimals"}, or None when no pool is
+    found or the data does not parse. Raises PoolLookupError
+    when an RPC read itself fails. None means "no data" for this
+    coin — never a guessed pool. A pump.fun graduation creates
+    one pool per mint. The pool address cannot be derived from
+    the mint alone: the PDA seeds are ["pool", index, creator,
+    base_mint, quote_mint] and creator is the migration signer,
+    a different address per coin, stored nowhere derivable from
+    the mint — so the filtered scan is unavoidable.
     Decimals come from the mint accounts (one batched read) —
     the PumpSwap pool account does not store them."""
     try:
-        accounts = client.get_program_accounts(
-            PUMPSWAP_AMM_PROGRAM,
-            [{"memcmp": {"offset": PUMPSWAP_POOL_BASE_MINT_OFFSET,
-                         "bytes": mint}}])
+        v2 = getattr(client, "get_program_accounts_v2", None)
+        if v2 is not None:
+            try:
+                accounts = v2(
+                    PUMPSWAP_AMM_PROGRAM,
+                    [{"memcmp": {"offset":
+                                 PUMPSWAP_POOL_BASE_MINT_OFFSET,
+                                 "bytes": mint}}],
+                    limit=100)
+            except RpcError as exc:
+                if "-32601" not in str(exc):
+                    raise
+                accounts = client.get_program_accounts(
+                    PUMPSWAP_AMM_PROGRAM,
+                    [{"memcmp": {"offset":
+                                 PUMPSWAP_POOL_BASE_MINT_OFFSET,
+                                 "bytes": mint}}])
+        else:
+            accounts = client.get_program_accounts(
+                PUMPSWAP_AMM_PROGRAM,
+                [{"memcmp": {"offset":
+                             PUMPSWAP_POOL_BASE_MINT_OFFSET,
+                             "bytes": mint}}])
     except Exception as exc:
         log.warning("[helius-stream] pumpswap pool lookup failed "
                     "for %s: %s", mint, exc)
@@ -610,10 +664,23 @@ def chain_price_usd_for_mints(client, mints,
         else:
             need_pool.append(mint)
     # Graduated mints: pool discovery + one batched vault read each.
+    # A failed discovery is cached for POOL_LOOKUP_RETRY_SECONDS
+    # so the silent loop and /tick cannot re-attempt it every
+    # cycle (the Dec 10 storm: ~1,390 rejected PumpSwap scans).
+    now = time.time()
     for mint in need_pool:
+        with _POOL_LOOKUP_NEGATIVE_LOCK:
+            retry_at = _POOL_LOOKUP_NEGATIVE.get(mint, 0.0)
+            if retry_at > now:
+                continue
         pool = find_pool(client, mint)
         if pool is None:
+            with _POOL_LOOKUP_NEGATIVE_LOCK:
+                _POOL_LOOKUP_NEGATIVE[mint] = (
+                    now + POOL_LOOKUP_RETRY_SECONDS)
             continue
+        with _POOL_LOOKUP_NEGATIVE_LOCK:
+            _POOL_LOOKUP_NEGATIVE.pop(mint, None)
         try:
             vault_infos = client.get_multiple_accounts(
                 [pool["base_vault"], pool["quote_vault"]])
@@ -813,6 +880,21 @@ class HeliusStream:
         # to the connect time in _recv_loop so a fresh socket
         # gets its full grace period.
         self._last_account_data_at = 0.0
+        # Last price the stale refresh re-read per mint, and when
+        # a re-read last showed a price that moved. The watchdog
+        # raises only when the stream is silent AND the chain has
+        # moved since the last stream data — a quiet market never
+        # false-fires. (The refresh re-reads prices, so the move
+        # clock is recorded in _refresh_mints, not in
+        # _ingest_sol_price.)
+        self._last_seen_price_sol: dict = {}
+        self._last_chain_move_at = 0.0
+        # Slot notifications: counted, never logged per-slot
+        # (they arrive ~every 400ms); a summary is logged at most
+        # every SLOT_ACTIVITY_LOG_SECONDS.
+        self._slot_notification_count = 0
+        self._last_slot_number = None
+        self._last_slot_log_at = 0.0
         # Last empty-set alarm epoch (see _maybe_alarm_empty_set).
         self._last_empty_set_alarm_at = 0.0
         # Last derive's counts (see _refresh_subscriptions): how
@@ -827,7 +909,9 @@ class HeliusStream:
         # mint -> earliest epoch its pool lookup may run again
         # (see POOL_LOOKUP_RETRY_SECONDS): a failed lookup is
         # backed off instead of re-scanning Helius's index every
-        # 30 s. Cleared when the mint is added or dropped.
+        # 30 s. Cleared when the mint is added; kept when the
+        # mint is dropped (a rotating candidate must not reset
+        # its backoff by leaving and re-entering the set).
         self._pool_lookup_next_retry: dict = {}
 
     # --- lifecycle ------------------------------------------------------
@@ -857,6 +941,9 @@ class HeliusStream:
             "last_message_at": self._last_message_at,
             "last_progress_at": self._last_progress_at,
             "last_account_data_at": self._last_account_data_at,
+            "last_chain_move_at": self._last_chain_move_at,
+            "slot_notifications": self._slot_notification_count,
+            "last_slot": self._last_slot_number,
             "desired": self._last_desired_count,
             "unaddable": self._last_unaddable_count,
         }
@@ -1077,6 +1164,13 @@ class HeliusStream:
         set stands until the next good derive."""
         now = self._time()
         desired = self._desired_mints()
+        # Prune expired backoff entries for mints no longer
+        # desired: a drop no longer clears the backoff (see
+        # _drop_mint), so expired entries are reaped here
+        # instead of accumulating.
+        for m in [m for m, t in self._pool_lookup_next_retry.items()
+                  if t <= now and m not in desired]:
+            del self._pool_lookup_next_retry[m]
         current = set(self._subs) | set(self._pools)
         for mint in sorted(desired - current):
             if self._curve_is_live(mint):
@@ -1214,7 +1308,13 @@ class HeliusStream:
         self._subs.pop(mint, None)
         self._last_slot.pop(mint, None)
         self._last_stale_refresh.pop(mint, None)
-        self._pool_lookup_next_retry.pop(mint, None)
+        self._last_seen_price_sol.pop(mint, None)
+        # The pool-lookup backoff is deliberately NOT cleared
+        # here: a rotating candidate that leaves and re-enters
+        # the desired set must wait out its 300 s, not retry
+        # its failed lookup at once (see _refresh_subscriptions,
+        # which reaps expired entries for mints no longer
+        # desired).
         sub_id = self._mint_sub_id.pop(mint, None)
         if sub_id is not None:
             self._sub_id.pop(sub_id, None)
@@ -1377,10 +1477,15 @@ class HeliusStream:
         if not math.isfinite(price_usd) or price_usd <= 0:
             return False
         if self._feed.ingest(mint, price_usd, SOURCE, now=now):
-            # The feed produced data (notification, backfill or
-            # stale refresh): proof the feed is alive, not just
-            # the socket — see ACCOUNT_DATA_SILENCE_SECONDS.
-            self._last_account_data_at = now
+            # Deliberately NOT stamping _last_account_data_at
+            # here: this path is shared by notifications, the
+            # backfill AND the stale refresh, and a re-read from
+            # the chain is not stream data. Stamping it let the
+            # stale refresh (every 30 s) hold the 60 s watchdog
+            # open forever while the socket delivered nothing
+            # (Dec 10). The clock is stamped at connect and in
+            # _handle_account_notification instead — both are
+            # websocket-only events.
             return True
         return False
 
@@ -1450,6 +1555,9 @@ class HeliusStream:
             log.warning("[helius-stream] stale refresh read failed: "
                         "%s", exc)
             return
+        # Prices re-read on this pass, for chain-move detection
+        # (see the note after the loop).
+        new_prices: dict = {}
         for addr, info in infos.items():
             kind = addr_kind.get(addr)
             if info is None or kind is None:
@@ -1471,13 +1579,32 @@ class HeliusStream:
                 price_sol = curve_spot_price_sol(curve)
                 if price_sol is None:
                     continue
+                new_prices[kind[1]] = price_sol
                 self._ingest_sol_price(kind[1], price_sol, now)
             else:
                 amount = _token_account_amount(data)
                 if amount is None:
                     continue
                 self._vault_amounts[addr] = amount
+                price_sol = self._pool_price_sol(kind[1])
+                if price_sol is not None:
+                    # The last vault write wins: both vaults are
+                    # processed before this loop ends, so the
+                    # recorded price is post-both-updates.
+                    new_prices[kind[1]] = price_sol
                 self._ingest_pool_price(kind[1], now)
+        # Chain-move detection (the watchdog's gate): a re-read
+        # price that differs from the last re-read price proves
+        # the market moved. Recorded only on non-force passes —
+        # the backfill (force=True) sets the baseline, it is not
+        # evidence of a move.
+        for mint, price_sol in new_prices.items():
+            prev = self._last_seen_price_sol.get(mint)
+            self._last_seen_price_sol[mint] = price_sol
+            if (not force and prev is not None
+                    and abs(price_sol - prev) > max(
+                        1e-18, abs(prev) * 1e-9)):
+                self._last_chain_move_at = now
 
     def _refresh_stale_mints(self, now: float | None = None) -> None:
         """Re-read every subscribed mint whose feed tick is stale
@@ -1501,29 +1628,39 @@ class HeliusStream:
         only proves the server is alive, these prove the FEED is
         alive. Raises ConnectionError when a non-empty
         subscription set has produced no account data for
-        ACCOUNT_DATA_SILENCE_SECONDS — a quiet coin still gets a
-        fresh ingest from the stale refresh every ~30s, so 60s of
-        nothing is a dead feed, not a quiet market — so _run
-        reconnects, backfills and resubscribes instead of sitting
+        ACCOUNT_DATA_SILENCE_SECONDS AND the chain has moved
+        since the last stream data — the stale refresh re-reads
+        prices straight from the chain every ~30s, so a move it
+        observes while the stream says nothing is a dead feed,
+        not a quiet market. The chain-move gate matters because
+        the refresh no longer stamps the data clock (Dec 10:
+        stamping it let the refresh hold the watchdog open
+        forever); without the gate a quiet market would
+        reconnect every 60s for nothing. So _run reconnects,
+        backfills and resubscribes instead of sitting
         subscribed-to-silence forever (Dec 9: 50 minutes, zero
-        alarms). Also fires the throttled empty-set alarm when
-        nothing is subscribed at all. Must run on the message
-        path too: slot notifications arrive ~every 400ms, so a
-        socket that only notifies slots never takes the timeout
-        branch."""
+        alarms; Dec 10: ~4 hours). Also fires the throttled
+        empty-set alarm when nothing is subscribed at all. Must
+        run on the message path too: slot notifications arrive
+        ~every 400ms, so a socket that only notifies slots never
+        takes the timeout branch."""
         if (self._subs or self._pools) and now - \
                 self._last_account_data_at > \
-                ACCOUNT_DATA_SILENCE_SECONDS:
+                ACCOUNT_DATA_SILENCE_SECONDS and \
+                self._last_chain_move_at > \
+                self._last_account_data_at:
             raise ConnectionError(
                 "no account data for %.0fs "
                 "(%d/%d curve + %d/%d pool subscriptions "
-                "confirmed; desired: %s)"
+                "confirmed; desired: %s; chain last moved "
+                "%.0fs ago)"
                 % (ACCOUNT_DATA_SILENCE_SECONDS,
                    self._confirmed_curve_count(),
                    len(self._subs),
                    self._confirmed_pool_count(),
                    len(self._pools),
-                   self._desired_mints_summary()))
+                   self._desired_mints_summary(),
+                   now - self._last_chain_move_at))
         self._maybe_alarm_empty_set(now)
 
     def _maybe_alarm_empty_set(self, now: float | None = None) -> bool:
@@ -1726,7 +1863,24 @@ class HeliusStream:
             # Liveness signal (see _send_slot_subscribe): the
             # frame already reset the watchdog clock in
             # _recv_loop. The slot itself carries no price —
-            # ignore it.
+            # ignore it. Counted and summarised (throttled) so
+            # the next silence is diagnosable: on Dec 10 the
+            # logs carried zero slot lines for the whole
+            # deployment, and the code never logged them, so
+            # nobody could tell whether slots were flowing.
+            self._slot_notification_count += 1
+            params = msg.get("params") or {}
+            result = params.get("result") or {}
+            slot = result.get("slot")
+            if isinstance(slot, int):
+                self._last_slot_number = slot
+            if now - self._last_slot_log_at >= \
+                    SLOT_ACTIVITY_LOG_SECONDS:
+                self._last_slot_log_at = now
+                log.info("[helius-stream] slot notifications "
+                         "flowing (last slot %s, %d since "
+                         "connect)", self._last_slot_number,
+                         self._slot_notification_count)
             return
         result = msg.get("result")
         if isinstance(result, int):

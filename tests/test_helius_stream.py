@@ -121,6 +121,31 @@ class FakeRpc:
         return []
 
 
+class MovingRpc(FakeRpc):
+    """A curve whose price moves on every batched re-read: each
+    get_multiple_accounts call returns virtual SOL reserves 1%
+    higher than the last. The Dec 10 replay needs it — the stale
+    refresh re-reads the chain while the socket delivers nothing,
+    and a moving price is what proves the market moved.
+    get_account_info stays fixed (the subscribe-time curve
+    check), so the mint subscribes as a curve."""
+
+    def __init__(self):
+        super().__init__(curve_bytes=None)
+        self._calls = 0
+
+    def get_account_info(self, pubkey):
+        return {"data": _live_curve(), "lamports": 1000,
+                "executable": False, "owner": "pump"}
+
+    def get_multiple_accounts(self, pubkeys):
+        self._calls += 1
+        vs = int(30_000_000_000 * (1.01 ** self._calls))
+        return {p: {"data": _live_curve(vs=vs), "lamports": 1000,
+                    "executable": False, "owner": "pump"}
+                for p in pubkeys}
+
+
 class FakeWS:
     """Scripted websocket-client stand-in. Each recv() pops the
     next scripted action: ("msg", raw), ("timeout",) or
@@ -1322,33 +1347,98 @@ class TestAccountDataWatchdog(unittest.TestCase):
                 streaming_mod, "SUBSCRIBE_CONFIRM_SECONDS", 3600.0)
 
     def test_slot_notifications_alone_do_not_hold_the_feed(self):
-        # The Dec 9 dead state, replayed: the socket confirms
-        # its subscribes and notifies slots forever, but no
-        # account data ever arrives. The old code sat in that
-        # state for 50 minutes with zero alarms; the feed
-        # watchdog must fail the connection instead.
+        # The Dec 9 dead state, replayed — and the Dec 10
+        # correction: the socket confirms its subscribes and
+        # notifies slots forever, but no account data ever
+        # arrives, WHILE the stale refresh keeps re-reading the
+        # chain and the price keeps moving. The old code sat in
+        # that state for 50 minutes (Dec 9) and ~4 hours
+        # (Dec 10) with zero alarms; the feed watchdog must fail
+        # the connection instead. The refresh runs here at
+        # production cadence (patched small), unlike the v3
+        # version of this test, which disabled it — and that is
+        # the point: the v3 test never exercised the production
+        # configuration, where the refresh stamped the watchdog
+        # clock every 30s and the watchdog could never fire.
+        import tradingbot.livefeed as livefeed_mod
+
         self.feed.subscribe_mint(GATE_MAINNET)
         self.scripts = [
             [("msg", _confirmation(1, 42)),
              ("timeout", None)] + [("timeout", None)] * 500,
         ]
-        stream = self._stream(lambda url: FakeRpc(_live_curve()))
-        patches = self._patched(stream)
+        # One shared RPC instance: the price must keep moving
+        # across re-reads, and a fresh MovingRpc per call would
+        # restart its counter and return the same price.
+        rpc = MovingRpc()
+        stream = self._stream(lambda url: rpc)
         with mock.patch.object(streaming_mod,
                                "ACCOUNT_DATA_SILENCE_SECONDS", 0.5), \
-                patches[0], patches[1], patches[2], patches[3], \
-                patches[4], patches[5]:
+                mock.patch.object(streaming_mod,
+                                  "RECONNECT_BASE_SECONDS", 0.01), \
+                mock.patch.object(streaming_mod,
+                                  "RECONNECT_MAX_SECONDS", 0.02), \
+                mock.patch.object(streaming_mod,
+                                  "WATCHDOG_SILENCE_SECONDS", 3600.0), \
+                mock.patch.object(streaming_mod,
+                                  "SUBSCRIPTION_REFRESH_SECONDS",
+                                  3600.0), \
+                mock.patch.object(streaming_mod,
+                                  "STALE_REFRESH_SECONDS", 0.05), \
+                mock.patch.object(streaming_mod,
+                                  "SUBSCRIBE_CONFIRM_SECONDS",
+                                  3600.0), \
+                mock.patch.object(livefeed_mod,
+                                  "STALE_AFTER_SECONDS", 0.1):
             with self.assertLogs("tradingbot.streaming",
                                  level="WARNING") as logs:
                 stream.start()
                 self.assertTrue(self._wait_until(
                     lambda: len(self.created) >= 2, timeout=10),
                     "feed watchdog never fired on a socket with "
-                    "slot notifications but no account data")
+                    "slot notifications but no account data, "
+                    "while the chain kept moving")
             errors = [line for line in logs.output
                       if "no account data" in line]
             self.assertTrue(errors,
                             "no 'no account data' error logged")
+
+    def test_quiet_market_does_not_trip_the_watchdog(self):
+        # The other half of the gate: the socket is silent and
+        # the stale refresh keeps re-reading — but the price
+        # never moves. A quiet market must NOT reconnect every
+        # 60s for nothing.
+        import tradingbot.livefeed as livefeed_mod
+
+        self.feed.subscribe_mint(GATE_MAINNET)
+        self.scripts = [
+            [("msg", _confirmation(1, 42)),
+             ("timeout", None)] + [("timeout", None)] * 500,
+        ]
+        stream = self._stream(lambda url: FakeRpc(_live_curve()))
+        with mock.patch.object(streaming_mod,
+                               "ACCOUNT_DATA_SILENCE_SECONDS", 0.5), \
+                mock.patch.object(streaming_mod,
+                                  "RECONNECT_BASE_SECONDS", 0.01), \
+                mock.patch.object(streaming_mod,
+                                  "RECONNECT_MAX_SECONDS", 0.02), \
+                mock.patch.object(streaming_mod,
+                                  "WATCHDOG_SILENCE_SECONDS", 3600.0), \
+                mock.patch.object(streaming_mod,
+                                  "SUBSCRIPTION_REFRESH_SECONDS",
+                                  3600.0), \
+                mock.patch.object(streaming_mod,
+                                  "STALE_REFRESH_SECONDS", 0.05), \
+                mock.patch.object(streaming_mod,
+                                  "SUBSCRIBE_CONFIRM_SECONDS",
+                                  3600.0), \
+                mock.patch.object(livefeed_mod,
+                                  "STALE_AFTER_SECONDS", 0.1):
+            stream.start()
+            time.sleep(2.5)
+            self.assertEqual(stream._connect_attempt, 1,
+                             "feed watchdog fired on a quiet "
+                             "market with no chain move")
 
     def test_account_notifications_hold_the_feed(self):
         # The same socket, but account notifications keep
@@ -1461,6 +1551,238 @@ class TestPoolLookupBackoff(unittest.TestCase):
         self.clock[0] += 301.0
         stream._refresh_subscriptions(ws)
         self.assertEqual(rpc.lookups, 4)
+
+
+class TestPumpSwapV2Discovery(unittest.TestCase):
+    """Dec 10 stall, cause 1: Helius rejects the v1
+    getProgramAccounts scan of the PumpSwap program (-32600
+    "Too many accounts requested ... Please use
+    getProgramAccountsV2"). Discovery must use v2 with
+    pagination, falling back to v1 only when the node answers
+    -32601 (method not found)."""
+
+    def setUp(self):
+        from tradingbot.streaming import _clear_pool_lookup_cache
+        _clear_pool_lookup_cache()
+
+    def _pool_entry(self):
+        data = bytearray(301)
+        data[0:8] = bytes([241, 154, 109, 4, 17, 177, 109, 188])
+        from tradingbot.solana import base58_decode
+        from tradingbot.streaming import WSOL_MINT
+        data[43:75] = base58_decode(GATE_MAINNET)
+        data[75:107] = base58_decode(WSOL_MINT)
+        return {"pubkey": "pooladdr1111111111111111111111111111111",
+                "account": {"data": bytes(data), "lamports": 1000,
+                            "owner": "pump"}}
+
+    def _mint_infos(self, pubkeys):
+        # Mint accounts carrying decimals (6 for the coin,
+        # 9 for WSOL), as find_pumpswap_pool reads them.
+        def mint_data(decimals):
+            data = bytearray(82)
+            data[44] = decimals
+            return bytes(data)
+
+        out = {}
+        for p in pubkeys:
+            dec = 6 if p == GATE_MAINNET else 9
+            out[p] = {"data": mint_data(dec), "lamports": 1,
+                      "executable": False, "owner": "token"}
+        return out
+
+    def test_v2_is_used_when_available(self):
+        from tradingbot.solana import RpcError
+        from tradingbot.streaming import find_pumpswap_pool
+
+        class V2Rpc(FakeRpc):
+            def __init__(self, test):
+                super().__init__(curve_bytes=None)
+                self._test = test
+                self.v2_calls = 0
+                self.v1_calls = 0
+
+            def get_program_accounts_v2(self, program_id,
+                                        filters=None, limit=100):
+                self.v2_calls += 1
+                return [self._test._pool_entry()]
+
+            def get_program_accounts(self, program_id,
+                                     filters=None):
+                self.v1_calls += 1
+                return []
+
+            def get_multiple_accounts(self, pubkeys):
+                return self._test._mint_infos(pubkeys)
+
+        rpc = V2Rpc(self)
+        pool = find_pumpswap_pool(rpc, GATE_MAINNET)
+        self.assertIsNotNone(pool)
+        self.assertEqual(rpc.v2_calls, 1)
+        self.assertEqual(rpc.v1_calls, 0)
+
+    def test_v2_not_found_falls_back_to_v1(self):
+        from tradingbot.solana import RpcError
+        from tradingbot.streaming import find_pumpswap_pool
+
+        class V2MissingRpc(FakeRpc):
+            def __init__(self, test):
+                super().__init__(curve_bytes=None)
+                self._test = test
+                self.v1_calls = 0
+
+            def get_program_accounts_v2(self, program_id,
+                                        filters=None, limit=100):
+                raise RpcError("rpc error response: "
+                               "getProgramAccountsV2: -32601 "
+                               "Method not found")
+
+            def get_program_accounts(self, program_id,
+                                     filters=None):
+                self.v1_calls += 1
+                return [self._test._pool_entry()]
+
+            def get_multiple_accounts(self, pubkeys):
+                return self._test._mint_infos(pubkeys)
+
+        rpc = V2MissingRpc(self)
+        pool = find_pumpswap_pool(rpc, GATE_MAINNET)
+        self.assertIsNotNone(pool)
+        self.assertEqual(rpc.v1_calls, 1)
+
+    def test_v2_other_error_raises_pool_lookup_error(self):
+        from tradingbot.solana import RpcError
+        from tradingbot.streaming import (
+            PoolLookupError, find_pumpswap_pool)
+
+        class V2FailingRpc(FakeRpc):
+            def get_program_accounts_v2(self, program_id,
+                                        filters=None, limit=100):
+                raise RpcError("rpc error response: "
+                               "getProgramAccountsV2: -32600 "
+                               "Request deprioritized")
+
+        rpc = V2FailingRpc()
+        with self.assertRaises(PoolLookupError):
+            find_pumpswap_pool(rpc, GATE_MAINNET)
+
+
+class TestPullPathNegativeCache(unittest.TestCase):
+    """Dec 10 stall, cause 3: the pull path
+    (chain_price_usd_for_mints, called by the silent loop every
+    cycle and by /tick) had no pool-lookup backoff, so every
+    unpriced mint re-scanned PumpSwap every ~50s (~1,390
+    rejections in 125 min). A failed discovery is cached for
+    POOL_LOOKUP_RETRY_SECONDS."""
+
+    def setUp(self):
+        from tradingbot.streaming import _clear_pool_lookup_cache
+        _clear_pool_lookup_cache()
+
+    def test_failed_discovery_is_not_repeated_inside_the_window(self):
+        from tradingbot.streaming import (
+            _clear_pool_lookup_cache, chain_price_usd_for_mints)
+
+        class CountingRpc(FakeRpc):
+            def __init__(self):
+                super().__init__(curve_bytes=None)
+                self.lookups = 0
+
+            def get_program_accounts(self, program_id,
+                                     filters=None):
+                self.lookups += 1
+                return []
+
+        rpc = CountingRpc()
+        # No curve (get_account_info returns None) and no pool:
+        # every call would scan both venues without the cache.
+        self.assertEqual(chain_price_usd_for_mints(
+            rpc, [GATE_MAINNET], SOL_PRICE), {})
+        self.assertEqual(rpc.lookups, 2)
+        self.assertEqual(chain_price_usd_for_mints(
+            rpc, [GATE_MAINNET], SOL_PRICE), {})
+        self.assertEqual(rpc.lookups, 2,
+                         "pull path re-scanned a failed pool "
+                         "lookup inside the backoff window")
+        _clear_pool_lookup_cache()
+        self.assertEqual(chain_price_usd_for_mints(
+            rpc, [GATE_MAINNET], SOL_PRICE), {})
+        self.assertEqual(rpc.lookups, 4,
+                         "pull path did not retry after the "
+                         "cache was cleared")
+
+
+class TestDropKeepsBackoff(unittest.TestCase):
+    """Dec 10 stall, cause 4: _drop_mint cleared the pool-lookup
+    backoff, so a Trenches candidate that rotated out and back
+    in retried its failed lookup at once instead of waiting out
+    the 300s."""
+
+    def test_drop_does_not_clear_the_backoff(self):
+        class CountingRpc(FakeRpc):
+            def __init__(self):
+                super().__init__(curve_bytes=None)
+                self.lookups = 0
+
+            def get_program_accounts(self, program_id,
+                                     filters=None):
+                self.lookups += 1
+                return []
+
+        feed = LiveFeed()
+        clock = [1000000.0]
+        cfg = Config(env={"NETWORK": "mainnet",
+                          "HELIUS_API_KEY": "k",
+                          "SESSION_SECRET": "x", "ENCRYPTION_KEY": "y"})
+        rpc = CountingRpc()
+        stream = HeliusStream(
+            feed, cfg, rpc_factory=lambda url: rpc,
+            time_fn=lambda: clock[0])
+        feed.subscribe_mint(GATE_MAINNET)
+        ws = FakeWS([])
+        stream._refresh_subscriptions(ws)
+        self.assertEqual(rpc.lookups, 2)
+        # The mint leaves the desired set (unwatch) and comes
+        # back; the backoff must survive the drop.
+        feed.unsubscribe_mint(GATE_MAINNET)
+        stream._drop_mint(GATE_MAINNET, "test")
+        feed.subscribe_mint(GATE_MAINNET)
+        stream._refresh_subscriptions(ws)
+        self.assertEqual(rpc.lookups, 2,
+                         "dropping the mint reset its pool-lookup "
+                         "backoff")
+        # After the window it retries.
+        clock[0] += 301.0
+        stream._refresh_subscriptions(ws)
+        self.assertEqual(rpc.lookups, 4)
+
+
+class TestSlotActivity(unittest.TestCase):
+    """Dec 10: the logs carried zero slot lines for the whole
+    deployment, and the code never logged them, so nobody could
+    tell whether slots were flowing. Slot notifications are
+    counted and summarised (throttled), and exposed in
+    status()."""
+
+    def test_slot_notifications_are_counted(self):
+        feed = LiveFeed()
+        cfg = Config(env={"NETWORK": "mainnet",
+                          "HELIUS_API_KEY": "k",
+                          "SESSION_SECRET": "x", "ENCRYPTION_KEY": "y"})
+        stream = HeliusStream(feed, cfg,
+                              rpc_factory=lambda url: FakeRpc())
+        slot = {"jsonrpc": "2.0", "method": "slotNotification",
+                "params": {"result": {"parent": 123455,
+                                      "root": 123356,
+                                      "slot": 123456},
+                           "subscription": 99}}
+        stream._handle_message(json.dumps(slot), now=1000000.0)
+        stream._handle_message(json.dumps(slot), now=1000000.0)
+        self.assertEqual(stream._slot_notification_count, 2)
+        self.assertEqual(stream._last_slot_number, 123456)
+        status = stream.status()
+        self.assertEqual(status["slot_notifications"], 2)
+        self.assertEqual(status["last_slot"], 123456)
 
 
 class TestDropGuard(unittest.TestCase):

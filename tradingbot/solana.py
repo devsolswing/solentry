@@ -723,6 +723,55 @@ class SolanaRpcClient:
                     "owner": account.get("owner") or ""}})
         return out
 
+    def get_program_accounts_v2(self, program_id: str,
+                                filters: list | None = None,
+                                limit: int = 100) -> list:
+        """Accounts owned by `program_id` matching `filters`
+        (getProgramAccountsV2, Helius-native). Same entry shape
+        as get_program_accounts. The v1 endpoint refuses to scan
+        a program with as many accounts as PumpSwap ("Too many
+        accounts requested (10000001 pubkeys), Please use
+        getProgramAccountsV2 with pagination") — v2 is the
+        sanctioned path and paginates with `paginationKey`.
+        Raises RpcError on a bad result or a node error (a node
+        that does not implement the method answers -32601, and
+        the caller falls back to v1). Pages up to 5 times;
+        a memcmp-filtered query is expected to match one pool,
+        so the cap is a runaway guard, not a limit on results."""
+        out = []
+        pagination_key = None
+        for _ in range(5):
+            params = [program_id, {"encoding": "base64"}]
+            if filters:
+                params[1]["filters"] = filters
+            params[1]["limit"] = limit
+            if pagination_key is not None:
+                params[1]["paginationKey"] = pagination_key
+            result = self._call("getProgramAccountsV2", params)
+            if result is None:
+                raise RpcError("bad getProgramAccountsV2 result")
+            # With withContext the payload is wrapped in "value";
+            # the plain call returns the fields directly.
+            value = result.get("value", result) if isinstance(
+                result, dict) else result
+            if not isinstance(value, dict):
+                raise RpcError("bad getProgramAccountsV2 result")
+            for entry in value.get("accounts") or []:
+                account = (entry or {}).get("account") or {}
+                raw = account.get("data") or []
+                if not raw:
+                    continue
+                out.append({
+                    "pubkey": (entry or {}).get("pubkey") or "",
+                    "account": {
+                        "data": base64.b64decode(raw[0]),
+                        "lamports": int(account.get("lamports") or 0),
+                        "owner": account.get("owner") or ""}})
+            pagination_key = value.get("paginationKey")
+            if not isinstance(pagination_key, str) or not pagination_key:
+                break
+        return out
+
     def get_token_account_balance(self, pubkey: str) -> int:
         """Token balance in base units (smallest denomination)."""
         result = self._call("getTokenAccountBalance", [pubkey])

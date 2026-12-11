@@ -400,6 +400,16 @@ class TestExactLivePrice(SingleSourceBase):
 
 
 class TestGraduatedCoins(unittest.TestCase):
+    def setUp(self):
+        # The pull path caches failed pool discoveries per mint
+        # (module-level, shared across the suite process): an
+        # earlier test's fake RPC may have cached SIGMINT as
+        # unpriceable. Clear it so this test's discovery is
+        # fresh — it asserts what the RPC in front of it says,
+        # not what an earlier fake said.
+        from tradingbot.streaming import _clear_pool_lookup_cache
+        _clear_pool_lookup_cache()
+
     def test_graduated_coin_prices_from_raydium_pool_via_helius(self):
         """(k) A graduated coin has no curve — its price comes
         from the Raydium pool, read through Helius: 50 SOL of
