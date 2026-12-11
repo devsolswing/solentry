@@ -70,6 +70,7 @@ from .paper import (PAPER_BUY_HAIRCUT_PCT, InsufficientCash,
                     InsufficientHolding, paper_buy as ledger_buy,
                     paper_sell as ledger_sell)
 from .prices import clear_price_cache
+from .pumpfun import bonding_curve_pda, parse_bonding_curve
 from .builderbot import list_adjustments
 from .home_holdings import (change_pct_from_points, enrich_row,
                             fetch_chain_token_balances, fmt_price_sig,
@@ -118,7 +119,8 @@ from .streaming import (SOL_MAX_AGE_SECONDS,
                         chain_dead_coin_reason,
                         chain_price_usd_for_mints,
                         sol_rate_for_conversion)
-from .trenches import (fetch_mint_identities, fetch_trenches_scan)
+from .trenches import (fetch_fresh_profile_mints, fetch_mint_identities,
+                     fetch_pair_entries, fetch_trenches_scan)
 
 log = logging.getLogger("tradingbot.routes")
 
@@ -1637,6 +1639,241 @@ def _trenches_list(app=None, drop_unpriced: bool = True) -> tuple[list, str | No
     _set_server_watched(app, rows)
     return _reprice_trenches_rows(app, rows,
                                  drop_unpriced=drop_unpriced), error
+
+
+# ----------------------------------------------------------------------
+# Markets page (/markets, James 2026-12-10): the "SolEntry Advanced"
+# concept as a live page — Top Movers, Top Losers, Top Trades, New
+# Coins, New Graduated Coins — plus the portfolio balance in USD
+# and SOL where the concept's tab buttons were. Every figure comes
+# from a live source or reads "no data": the concept photo's coins,
+# prices, caps, volumes, holders and percentages are made-up
+# examples and never appear here. Change window for movers/losers
+# is the 1h % from the single source (the same points the
+# sparkline draws — the DexScreener 5m figure is discovery
+# metadata, used for ranking the trenches list only, never shown).
+# Holders are NOT shown anywhere: no live source in the app
+# reports holder counts, so the column is omitted rather than
+# invented. Top Trades is fail-closed (see TOP_TRADES_UNAVAILABLE).
+# ----------------------------------------------------------------------
+_MARKETS_CACHE: dict = {"at": 0.0, "scan": None, "graduated": None,
+                        "error": None}
+_MARKETS_CACHE_TTL = 120.0
+MARKETS_MOVERS_COUNT = 5
+MARKETS_LOSERS_COUNT = 5
+MARKETS_NEW_COUNT = 6
+MARKETS_GRADUATED_COUNT = 6
+# Top Trades has no live source in the app: DexScreener returns
+# per-pair volume and trade COUNTS only (no individual trades);
+# the Helius stream carries price ticks, not parsed trades; the
+# pump.fun API is Cloudflare-blocked server-side. A future path
+# is a Helius transactionSubscribe feed on the pump.fun program
+# with instruction decoding — untested, needs the Railway Helius
+# key, out of scope here. Until such a feed exists the section
+# stays empty with this reason, never invented trades.
+TOP_TRADES_UNAVAILABLE = (
+    "Live trade feed not connected yet — no source in the app "
+    "reports individual pump.fun trades (size, side, time, "
+    "wallet).")
+
+
+def _graduated_mints(app, mints) -> set:
+    """Mints whose bonding curve is complete (graduated), from one
+    batched chain read of the curve accounts. Ground truth is the
+    curve's `complete` flag — a Raydium pair alone is not proof.
+    Any RPC failure, or a mint whose curve cannot be read, leaves
+    that mint OUT (fail-closed: unknown is not graduated). Never
+    raises."""
+    wanted = [m for m in dict.fromkeys(mints or []) if m]
+    if not wanted or app is None:
+        return set()
+    try:
+        client = rpc_client_for_config(_cfg(app))
+    except Exception as exc:
+        log.warning("[markets] graduated check: RPC client "
+                    "unavailable: %s", exc)
+        return set()
+    try:
+        curve_addr: dict = {}
+        addrs = []
+        for mint in wanted:
+            try:
+                addr, _ = bonding_curve_pda(mint)
+            except Exception:
+                continue
+            curve_addr[mint] = addr
+            addrs.append(addr)
+        if not addrs:
+            return set()
+        infos = client.get_multiple_accounts(addrs)
+    except Exception as exc:
+        log.warning("[markets] graduated check: curve read failed: "
+                    "%s", exc)
+        return set()
+    out = set()
+    for mint, addr in curve_addr.items():
+        info = (infos or {}).get(addr)
+        if info is None:
+            continue
+        try:
+            curve = parse_bonding_curve(info.get("data") or b"")
+        except ValueError:
+            continue
+        if curve.get("complete"):
+            out.add(mint)
+    return out
+
+
+def _fmt_age_ms(ts_ms, now_s=None) -> str:
+    """'12m' / '3h' / '2d' from a DexScreener pairCreatedAt
+    (milliseconds since epoch). None, unusable or future reads
+    '—' — never a guessed age."""
+    try:
+        ts = float(ts_ms) / 1000.0
+        now = time.time() if now_s is None else float(now_s)
+        age = now - ts
+        if age < 0:
+            return "—"
+        if age < 3600:
+            return "%dm" % max(0, int(age // 60))
+        if age < 86400:
+            return "%dh" % int(age // 3600)
+        return "%dd" % int(age // 86400)
+    except (TypeError, ValueError, OverflowError):
+        return "—"
+
+
+def _markets_scan(app) -> tuple[dict, set, str | None]:
+    """The markets scan, cached 120s like the trenches list:
+    (scan, graduated_mints, error). `scan` is the raw
+    fetch_trenches_scan dict (candidates + prices); `graduated`
+    is the set of fresh-profile mints whose bonding curve is
+    complete, from one batched chain read. A scan failure returns
+    an empty scan + the error — the page says the markets are
+    unavailable, never fake rows."""
+    now = time.time()
+    if (_MARKETS_CACHE["scan"] is not None
+            and now - _MARKETS_CACHE["at"] < _MARKETS_CACHE_TTL):
+        return (_MARKETS_CACHE["scan"],
+                _MARKETS_CACHE["graduated"] or set(),
+                _MARKETS_CACHE["error"])
+    try:
+        scan = fetch_trenches_scan()
+    except Exception as exc:
+        scan = {"candidates": [], "prices": {}, "source": "dexscreener",
+                "as_of": None, "error": str(exc)[:160]}
+    error = scan.get("error")
+    graduated = set()
+    if not error:
+        try:
+            fresh = fetch_fresh_profile_mints()
+        except Exception:
+            fresh = []
+        if fresh:
+            graduated = _graduated_mints(app, fresh)
+    _MARKETS_CACHE.update({"at": now, "scan": scan,
+                           "graduated": graduated, "error": error})
+    return scan, graduated, error
+
+
+def _markets_rows(app, scan, graduated) -> list:
+    """Repriced rows for the markets page: one per fresh candidate,
+    plus any graduated mint from the fresh profiles that has no
+    candidate row (its pump.fun pair went quiet — its identity and
+    pair data come from fetch_pair_entries, Raydium fallback). Rows
+    carry the candidate's pair metadata (market cap, liquidity,
+    volumes, pair_created_at) for the New Coins / Graduated
+    sections, and the single-source price + 1h % + sparkline from
+    _reprice_trenches_rows. A row neither price source can price
+    is dropped (unpriced means no trade, never a guess)."""
+    def _row(entry, mint):
+        return {
+            "mint": mint,
+            "symbol": entry["symbol"],
+            "name": entry.get("name") or entry["symbol"],
+            "image_url": entry.get("image_url"),
+            "price_usd": entry["price_usd"],
+            "change_1h_pct": entry.get("change_1h_pct"),
+            "change_5m_pct": entry.get("change_5m_pct"),
+            "market_cap_usd": entry.get("market_cap_usd"),
+            "liquidity_usd": entry.get("liquidity_usd"),
+            "volume_m5_usd": entry.get("volume_m5_usd"),
+            "volume_h1_usd": entry.get("volume_h1_usd"),
+            "pair_created_at": entry.get("pair_created_at"),
+            # Display strings, computed once here so templates stay
+            # dumb: market cap / liquidity / 1h volume as compact
+            # $ figures ("—" when the pair reports none), age as
+            # "12m" / "3h" / "2d" from pair creation time.
+            "market_cap_display": format_market_cap(
+                entry.get("market_cap_usd")),
+            "liquidity_display": format_market_cap(
+                entry.get("liquidity_usd")),
+            "volume_h1_display": format_market_cap(
+                entry.get("volume_h1_usd")),
+            "age_display": _fmt_age_ms(entry.get("pair_created_at")),
+        }
+
+    rows = []
+    seen = set()
+    for entry in scan.get("candidates") or []:
+        rows.append(_row(entry, entry["mint"]))
+        seen.add(entry["mint"])
+    extra = [m for m in graduated if m not in seen]
+    if extra:
+        try:
+            pairs = fetch_pair_entries(extra)
+        except Exception:
+            pairs = {}
+        for mint, entry in (pairs or {}).items():
+            rows.append(_row(entry, mint))
+            seen.add(mint)
+        # A graduated mint with no usable pair at all is left out:
+        # no name, no price, no metadata — nothing honest to show.
+    for row in rows:
+        if row.get("image_url"):
+            try:
+                row["image_url"] = _verified_image_url(
+                    row["image_url"])
+            except Exception:
+                row["image_url"] = None
+    return _reprice_trenches_rows(app, rows, drop_unpriced=True)
+
+
+def _markets_sections(app) -> dict:
+    """The five Markets sections, all live. Movers/losers rank on
+    the 1h % (single source); new coins and graduated coins rank
+    newest first by pair creation time, undated rows last. The
+    scan is cached 120s (see _markets_scan); a scan failure
+    returns empty sections + the error, never fake rows."""
+    scan, graduated, error = _markets_scan(app)
+    rows = _markets_rows(app, scan, graduated) if not error else []
+    _set_server_watched(app, rows)
+    with_change = [r for r in rows
+                   if r.get("change_1h_pct") is not None]
+    movers = sorted(with_change,
+                    key=lambda r: -r["change_1h_pct"]
+                    )[:MARKETS_MOVERS_COUNT]
+    losers = sorted(with_change,
+                    key=lambda r: r["change_1h_pct"]
+                    )[:MARKETS_LOSERS_COUNT]
+
+    def _created_key(row):
+        created = row.get("pair_created_at")
+        try:
+            return (created is None, -(float(created or 0)))
+        except (TypeError, ValueError):
+            return (True, 0.0)
+
+    new_coins = sorted(rows, key=_created_key)[:MARKETS_NEW_COUNT]
+    graduated_rows = sorted(
+        [r for r in rows if r["mint"] in graduated],
+        key=_created_key)[:MARKETS_GRADUATED_COUNT]
+    return {
+        "movers": movers, "losers": losers, "new_coins": new_coins,
+        "graduated_rows": graduated_rows,
+        "trades": {"rows": [], "error": TOP_TRADES_UNAVAILABLE},
+        "markets_error": error,
+    }
 
 
 def _trenches_entry(mint: str) -> dict | None:
@@ -3438,6 +3675,87 @@ def register_routes(app: Flask) -> None:
         user = _current_user(app)
         return render_template("dashboard.html",
                                **_dashboard_data(app, user))
+
+    def _markets_page_data(app, user) -> dict:
+        """Everything GET /markets renders: the portfolio header
+        (USD + SOL, live, mode-scoped — the same totals the home
+        page shows) plus the five sections from _markets_sections.
+        The portfolio SOL figure in paper mode is the USD total
+        converted at the live SOL price — the same conversion the
+        homepage uses for row values — or None when there is no
+        live SOL price."""
+        data = _dashboard_data(app, user, include_trenches=False,
+                               chart_range="1d")
+        portfolio_usd = data["portfolio_usd"]
+        portfolio_sol = data["portfolio_sol"]
+        sol_price = data["sol_price_usd"]
+        if (portfolio_sol is None and portfolio_usd is not None
+                and sol_price):
+            portfolio_sol = portfolio_usd / sol_price
+        out = {
+            "mode": data["mode"], "mode_label": data["mode_label"],
+            "portfolio_usd": portfolio_usd,
+            "portfolio_sol": portfolio_sol,
+            "sol_price_usd": sol_price,
+        }
+        out.update(_markets_sections(app))
+        return out
+
+    @app.route("/markets")
+    @login_required
+    def markets():
+        """The Markets page (James 2026-12-10): Top Movers, Top
+        Losers, Top Trades, New Coins, New Graduated Coins, with
+        the portfolio balance in USD and SOL at the top. All live
+        at the current refresh rate — see _markets_sections. No
+        page number yet: page_numbers.py is the single source of
+        truth and renumbering is James's open call (the Page 4
+        consolidation decision), so the page renders no Page N
+        chip until he decides the numbering."""
+        user = _current_user(app)
+        return render_template("markets.html",
+                               **_markets_page_data(app, user))
+
+    @app.route("/api/markets")
+    @login_required
+    def markets_snapshot():
+        """Fresh Markets sections for the page's 5-second poll
+        (live.js): the same rows the page renders, with each
+        section's HTML plus the live portfolio figures. The page
+        swaps each section's HTML in place, so a coin leaves a
+        section the moment it drops out, without a manual reload.
+        A section the feed cannot fill renders its empty message
+        instead of invented rows. Returns {ok: True, portfolio,
+        sections: {movers, losers, new_coins, graduated},
+        trades, error, as_of}."""
+        user = _current_user(app)
+        data = _markets_page_data(app, user)
+        sections = {}
+        for key, template in (
+                ("movers", "_markets_row.html"),
+                ("losers", "_markets_row.html"),
+                ("new_coins", "_markets_new_row.html"),
+                ("graduated", "_markets_graduated_card.html")):
+            rows = data["graduated_rows"] if key == "graduated" \
+                else data[key]
+            sections[key] = "".join(
+                render_template(template, t=row) for row in rows)
+        return jsonify({
+            "ok": True,
+            "portfolio": {
+                "usd": data["portfolio_usd"],
+                "sol": data["portfolio_sol"],
+                "usd_display": (
+                    "${:,.2f}".format(data["portfolio_usd"])
+                    if data["portfolio_usd"] is not None else None),
+                "sol_display": (
+                    "%.4f SOL" % data["portfolio_sol"]
+                    if data["portfolio_sol"] is not None else None),
+            },
+            "sections": sections,
+            "trades": data["trades"],
+            "error": data["markets_error"],
+            "as_of": _now()})
 
     @app.route("/dashboard/refresh", methods=["POST"])
     @login_required

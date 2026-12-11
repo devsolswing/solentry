@@ -1125,6 +1125,33 @@ body.coin-detail-page .wrap { padding-bottom: 24px; }
 .send-slider.done .send-slider-handle { left: calc(100% - 52px); }
 .send-slider.done .send-slider-label { color: #ffd700; }
 
+/* Markets page (/markets, 2026-12-10, owner): the "SolEntry
+   Advanced" concept as a live page. Black cards with gold
+   borders like the concept; losers panel in red; graduated
+   coins as a 2-column card grid on phone. The page scrolls. */
+.markets-page { padding-bottom: 8px; }
+.markets-head { text-align: center; margin-bottom: 12px; }
+.markets-title { color: #ffd700; font-size: 26px; font-weight: 800; letter-spacing: 1px; margin: 0 0 4px; }
+.markets-live { color: #f87171; font-weight: 700; letter-spacing: 2px; margin: 0 0 4px; }
+.markets-live-dot { color: #ef4444; }
+.markets-portfolio { background: #000; border: 2px solid #ffb300; border-radius: 12px; padding: 10px; margin-top: 8px; }
+.markets-portfolio-label { color: #ffd700; font-size: 12px; font-weight: 700; letter-spacing: 2px; }
+.markets-portfolio-usd { color: #fff; font-size: 28px; font-weight: 800; margin: 2px 0; }
+.markets-portfolio-sol { color: #ffd700; font-size: 18px; font-weight: 700; margin: 0; }
+.markets-section { background: #000; border: 2px solid #ffb300; border-radius: 12px; padding: 10px; margin-bottom: 12px; }
+.markets-section-title { color: #ffd700; font-size: 18px; font-weight: 800; letter-spacing: 1px; margin: 0 0 8px; }
+.markets-losers { border-color: #ef4444; }
+.markets-losers-title { color: #f87171; }
+.markets-new-row { flex-wrap: wrap; }
+.markets-new-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.markets-new-top, .markets-new-bottom { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.markets-grad-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.markets-grad-card { display: flex; flex-direction: column; gap: 4px; background: #160b08; border: 1px solid rgba(255, 179, 0, .35); border-radius: 10px; color: #e8ecf1; text-decoration: none; padding: 10px; min-width: 0; overflow-wrap: anywhere; }
+.markets-grad-card:active { background: #241503; }
+.markets-grad-badge { align-self: flex-start; color: #ffd700; font-size: 11px; font-weight: 700; letter-spacing: 1px; border: 1px solid #ffb300; border-radius: 6px; padding: 2px 6px; }
+.markets-foot { text-align: center; color: #ffd700; font-weight: 800; letter-spacing: 1px; margin: 12px 0 2px; }
+.markets-foot-sub { text-align: center; margin: 0 0 8px; }
+
 /* Page 13 fit one screen (2026-11-30, owner): the page never
    scrolls (fit-screen) and everything — balance window, P&L
    chart, all five rows, Deposit card, Send history card, gold

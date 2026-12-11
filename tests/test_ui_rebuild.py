@@ -283,11 +283,14 @@ class TestHomePage(UiBase):
         self.assertIn('data-trade="sell"', html)
         self.assertIn('id="quick-trade-overlay"', html)
 
-    def test_home_nav_is_four_buttons(self):
+    def test_home_nav_is_five_buttons(self):
+        # Five bottom buttons (James 2026-12-10): Home, Bots,
+        # Markets (/markets), Wallet, Settings — in that order.
         self._choose_mode("paper")
         html = self._html("/wallet")
-        self.assertEqual(html.count("hud-item"), 4)
+        self.assertEqual(html.count("hud-item"), 5)
         for href, label in (("/wallet", "Home"), ("/bots", "Bots"),
+                            ("/markets", "Markets"),
                             ("/wallet/details", "Wallet"),
                             ("/settings", "Settings")):
             self.assertIn(f'href="{href}"', html, href)
@@ -310,15 +313,16 @@ class TestHomePage(UiBase):
 
     def test_bottom_nav_uses_svg_icons(self):
         # The bottom nav uses clean inline SVG icons (house, robot,
-        # wallet, gear) — no emoji — gold for the active item, grey
-        # for the others. Same 4 items, labels, destinations.
+        # chart, wallet, gear) — no emoji — gold for the active
+        # item, grey for the others. Same 5 items, labels,
+        # destinations (Markets added James 2026-12-10).
         self._choose_mode("paper")
         html = self._html("/wallet")
         nav = html.split('<nav class="hud"')[1].split("</nav>")[0]
-        self.assertEqual(nav.count("<svg"), 4)
+        self.assertEqual(nav.count("<svg"), 5)
         for emoji in ("⌂", "🤖", "💰", "⚙️"):
             self.assertNotIn(emoji, nav)
-        for label in ("Home", "Bots", "Wallet", "Settings"):
+        for label in ("Home", "Bots", "Markets", "Wallet", "Settings"):
             self.assertIn(f">{label}</span>", nav)
         self.assertIn('stroke="currentColor"', nav)
         css = open("tradingbot/static/style.css").read()

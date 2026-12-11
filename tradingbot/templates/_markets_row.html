@@ -1,0 +1,28 @@
+{# One markets mover/loser row (shared by markets.html and the
+   /api/markets refresh, so the server and the poll render the
+   same markup). Same shape as the trenches row: icon + name +
+   ticker + unit price on top (significant figures, never
+   $0.0000); the coin's true 1h chart + the 1h % underneath.
+   The % comes from the SAME points the chart draws, so the two
+   can never disagree. data-live-price keeps the price ticking
+   live; data-sparkline-coin refreshes the chart every 5s;
+   data-sparkline-pct-1h refreshes the % on the same poll.
+   data-markets-mint lets the 5s markets refresh match this row
+   to the server's rows. #}
+<a class="coin-row markets-row" href="{{ url_for('coin_detail', coin_id=t.mint) }}" data-markets-mint="{{ t.mint }}">
+  {% if t.image_url %}
+  <img class="coin-img" src="{{ t.image_url }}" alt="{{ t.name }} logo" loading="lazy">
+  {% else %}
+  <span class="coin-ico" aria-hidden="true">{{ t.symbol[:1] }}</span>
+  {% endif %}
+  <span class="trenches-main">
+    <span class="trenches-top">
+      <span class="coin-name"><strong>{{ t.name }}</strong><span class="muted small"> {{ t.symbol }}</span></span>
+      <span class="coin-price" data-live-price="{{ t.mint }}">{{ t.price_display }}</span>
+    </span>
+    <span class="trenches-bottom">
+      <span class="holdings-spark" data-sparkline-coin="{{ t.mint }}" aria-hidden="true">{% if t.sparkline_svg %}{{ t.sparkline_svg|safe }}{% endif %}</span>
+      <span data-live-change-1h="{{ t.mint }}" data-sparkline-pct-1h="{{ t.mint }}" class="coin-change">{% if t.change_1h_pct is not none %}<span class="{{ 'up' if t.change_1h_pct >= 0 else 'down' }}">{% if t.change_1h_pct >= 0 %}+{% endif %}{{ "%.1f"|format(t.change_1h_pct) }}% 1h</span>{% else %}<span class="muted">—</span>{% endif %}</span>
+    </span>
+  </span>
+</a>

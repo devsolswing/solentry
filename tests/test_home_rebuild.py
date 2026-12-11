@@ -200,18 +200,19 @@ class TestHomeRebuildNavigation(HomeMockupBase):
         self.assertIn("(SOL)", row)
 
     def test_bottom_nav_goes_to_each_page(self):
-        # The four bottom buttons (the <nav class="hud"> in
+        # The five bottom buttons (the <nav class="hud"> in
         # base.html): Home -> /wallet (Page 3), Bots -> /bots
-        # (Page 6), Wallet -> /wallet/details, Settings ->
-        # /settings.
+        # (Page 6), Markets -> /markets (James 2026-12-10),
+        # Wallet -> /wallet/details, Settings -> /settings.
         self._choose_mode("paper")
         html = self._html("/wallet")
         nav = html.split('class="hud"')[1].split("</nav>")[0]
         self.assertIn('href="/wallet"', nav)
         self.assertIn('href="/bots"', nav)
+        self.assertIn('href="/markets"', nav)
         self.assertIn('href="/wallet/details"', nav)
         self.assertIn('href="/settings"', nav)
-        for label in ("Home", "Bots", "Wallet", "Settings"):
+        for label in ("Home", "Bots", "Markets", "Wallet", "Settings"):
             self.assertIn(label, nav)
         # Home is the active tab on the home page.
         self.assertIn('hud-item active', nav)

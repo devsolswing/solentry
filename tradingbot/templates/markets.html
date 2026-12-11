@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}Markets — SolEntry{% endblock %}
+{% block content %}
+{# Markets page (2026-12-10, owner): the "SolEntry Advanced"
+   concept as a live page — Top Movers, Top Losers, Top Trades,
+   New Coins, New Graduated Coins — with the portfolio balance in
+   USD and SOL at the top, where the concept's tab buttons were.
+   Every number is live from the feeds at the current refresh
+   rate, or reads "no data": the concept photo's coins, prices,
+   caps, volumes, holders and percentages are made-up examples
+   and never appear here. Holders are not shown anywhere (no live
+   source reports holder counts). Top Trades is fail-closed — the
+   app has no live source for individual pump.fun trades, so the
+   section says so instead of showing invented trades. Rows tap
+   through to the coin detail page, like the rest of the app.
+   The page scrolls; live.js re-fetches /api/markets every 5s. #}
+<div class="markets-page" data-markets-list>
+  <div class="markets-head">
+    <img src="{{ url_for('static', filename='fox-gold-480.jpg') }}" alt="SolEntry fox" class="account-popup-fox">
+    <h1 class="markets-title">SOLENTRY ADVANCED</h1>
+    <p class="markets-live"><span class="markets-live-dot" aria-hidden="true">●</span> LIVE</p>
+    <p class="muted small">{{ mode_label }}</p>
+    <div class="markets-portfolio">
+      <span class="markets-portfolio-label">PORTFOLIO</span>
+      <p class="markets-portfolio-usd" data-markets-portfolio-usd>{% if portfolio_usd is not none %}${{ "{:,.2f}".format(portfolio_usd) }}{% else %}no data{% endif %}</p>
+      <p class="markets-portfolio-sol" data-markets-portfolio-sol>{% if portfolio_sol is not none %}{{ "%.4f"|format(portfolio_sol) }} SOL{% else %}no data{% endif %}</p>
+    </div>
+  </div>
+
+  {% if markets_error %}<p class="muted">Markets unavailable right now — the feed did not answer.</p>{% endif %}
+
+  <section class="markets-section" aria-label="Top movers">
+    <h2 class="markets-section-title">TOP MOVERS ↗</h2>
+    <div class="coin-list" data-markets-section="movers">
+      {% for t in movers %}{% include "_markets_row.html" %}{% endfor %}
+    </div>
+    <p class="muted small" data-markets-empty-for="movers"{% if movers %} hidden{% endif %}>No movers right now — the feed has no 1h changes yet.</p>
+  </section>
+
+  <section class="markets-section markets-losers" aria-label="Top losers">
+    <h2 class="markets-section-title markets-losers-title">TOP LOSERS ↘</h2>
+    <div class="coin-list" data-markets-section="losers">
+      {% for t in losers %}{% include "_markets_row.html" %}{% endfor %}
+    </div>
+    <p class="muted small" data-markets-empty-for="losers"{% if losers %} hidden{% endif %}>No losers right now — the feed has no 1h changes yet.</p>
+  </section>
+
+  <section class="markets-section" aria-label="Top trades">
+    <h2 class="markets-section-title">TOP TRADES ⚡</h2>
+    <p class="muted small">{{ trades.error }}</p>
+  </section>
+
+  <section class="markets-section" aria-label="New coins">
+    <h2 class="markets-section-title">NEW COINS 🚀</h2>
+    <div class="coin-list" data-markets-section="new_coins">
+      {% for t in new_coins %}{% include "_markets_new_row.html" %}{% endfor %}
+    </div>
+    <p class="muted small" data-markets-empty-for="new_coins"{% if new_coins %} hidden{% endif %}>No new coins right now.</p>
+  </section>
+
+  <section class="markets-section" aria-label="New graduated coins">
+    <h2 class="markets-section-title">✦ NEW GRADUATED COINS ✦</h2>
+    <div class="markets-grad-grid" data-markets-section="graduated">
+      {% for t in graduated_rows %}{% include "_markets_graduated_card.html" %}{% endfor %}
+    </div>
+    <p class="muted small" data-markets-empty-for="graduated"{% if graduated_rows %} hidden{% endif %}>No newly graduated coins right now.</p>
+  </section>
+
+  <p class="markets-foot">SECURE • PRIVATE • TRUSTED</p>
+  <p class="markets-foot-sub muted small">Real-time data • Solana native</p>
+</div>
+{% endblock %}

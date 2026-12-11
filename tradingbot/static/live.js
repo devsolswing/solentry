@@ -325,6 +325,83 @@
     window.addEventListener('pagehide', stopTrenchesPoll);
   }
 
+  /* Markets page auto-refresh: every 5 seconds the page
+     re-fetches /api/markets and swaps each section's rows in
+     place (movers, losers, new coins, graduated) plus the live
+     portfolio figures, so a coin leaves a section the moment it
+     drops out, without a manual reload. A section the feed
+     cannot fill shows its empty message instead of invented
+     rows. Any swap re-collects live.js's node lists and
+     re-subscribes the socket, so the new rows tick live too.
+     The poll runs while the page is visible and stops when
+     hidden, like the other list polls. */
+  var marketsList = document.querySelector('[data-markets-list]');
+  var MARKETS_POLL_MS = 5000;
+  var marketsTimer = null;
+  function fetchMarkets() {
+    if (!marketsList) return;
+    fetch('/api/markets', { credentials: 'same-origin' })
+      .then(function (resp) { return resp.json(); })
+      .then(function (data) {
+        if (!data || !data.ok || !data.sections) return;
+        var changed = false;
+        Object.keys(data.sections).forEach(function (key) {
+          var section = marketsList.querySelector(
+            '[data-markets-section="' + key + '"]');
+          if (!section || typeof data.sections[key] !== 'string') {
+            return;
+          }
+          if (section.innerHTML !== data.sections[key]) {
+            section.innerHTML = data.sections[key];
+            changed = true;
+          }
+          var emptyEl = marketsList.querySelector(
+            '[data-markets-empty-for="' + key + '"]');
+          if (emptyEl) {
+            emptyEl.hidden = section.querySelector(
+              '[data-markets-mint]') !== null;
+          }
+        });
+        if (data.portfolio) {
+          var usdEl = marketsList.querySelector(
+            '[data-markets-portfolio-usd]');
+          if (usdEl && typeof data.portfolio.usd_display === 'string') {
+            usdEl.textContent = data.portfolio.usd_display;
+          } else if (usdEl) {
+            usdEl.textContent = 'no data';
+          }
+          var solEl = marketsList.querySelector(
+            '[data-markets-portfolio-sol]');
+          if (solEl && typeof data.portfolio.sol_display === 'string') {
+            solEl.textContent = data.portfolio.sol_display;
+          } else if (solEl) {
+            solEl.textContent = 'no data';
+          }
+        }
+        if (changed) {
+          refreshLiveCollections();
+          startSparkPoll();
+        }
+      })
+      .catch(function () { /* next poll retries; last rows stand */ });
+  }
+  function startMarketsPoll() {
+    if (marketsTimer) return;
+    fetchMarkets();
+    marketsTimer = setInterval(fetchMarkets, MARKETS_POLL_MS);
+  }
+  function stopMarketsPoll() {
+    if (marketsTimer) { clearInterval(marketsTimer); marketsTimer = null; }
+  }
+  if (marketsList) {
+    startMarketsPoll();
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) stopMarketsPoll();
+      else startMarketsPoll();
+    });
+    window.addEventListener('pagehide', stopMarketsPoll);
+  }
+
   /* Coins-page holdings list auto-refresh: every 5 seconds the
      page re-fetches /api/coins-rows and updates the rows in place
      (unit price, 1h %, P&L) when the coin set is unchanged. A coin

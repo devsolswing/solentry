@@ -245,6 +245,59 @@ def fetch_mint_identities(mints, http_get=None) -> dict:
         return {}
 
 
+def fetch_fresh_profile_mints(http_get=None) -> list:
+    """The newest Solana token addresses from DexScreener's
+    token-profiles feed (newest first, at most MAX_PROFILES).
+    Discovery only — no prices here. A network failure returns []
+    (never raises): the caller treats an empty list as "no fresh
+    coins right now", not as proof none exist. A malformed
+    (non-list) response raises ValueError, like the scan's own
+    fetch did — the caller decides whether that is an error."""
+    http_get = http_get or _default_get
+    try:
+        profiles = http_get(PROFILES_URL)
+    except Exception:
+        return []
+    if not isinstance(profiles, list):
+        raise ValueError("unexpected profiles response")
+    return [p.get("tokenAddress") for p in profiles
+            if isinstance(p, dict)
+            and p.get("chainId") == "solana"
+            and p.get("tokenAddress")][:MAX_PROFILES]
+
+
+def fetch_pair_entries(mints, http_get=None) -> dict:
+    """{mint: entry} for the given mints, from DexScreener pairs —
+    the best pump.fun / PumpSwap pair, or the Raydium pair when
+    the coin graduated and its pump.fun pair is quiet (the same
+    fallback held-coin pricing uses). A mint with no usable pair
+    is absent; a fetch failure returns {}. Entries are the same
+    shape as fetch_trenches_scan's candidates (price, changes,
+    market cap, liquidity, volumes, pair_created_at)."""
+    http_get = http_get or _default_get
+    wanted = [m for m in dict.fromkeys(mints or []) if m]
+    if not wanted:
+        return {}
+    try:
+        out = {}
+        for i in range(0, len(wanted), _CHUNK):
+            chunk = wanted[i:i + _CHUNK]
+            data = http_get(TOKENS_URL.format(",".join(chunk)))
+            by_mint: dict = {}
+            for pair in data.get("pairs") or []:
+                base = pair.get("baseToken") or {}
+                addr = base.get("address")
+                if addr:
+                    by_mint.setdefault(addr, []).append(pair)
+            for mint, pairs in by_mint.items():
+                best = _best_pair_incl_graduated(pairs)
+                if best is not None:
+                    out[mint] = _entry(mint, best)
+        return out
+    except Exception:
+        return {}
+
+
 def fetch_trenches_scan(mints=None, http_get=None) -> dict:
     """Scan the trenches once.
 
@@ -257,13 +310,7 @@ def fetch_trenches_scan(mints=None, http_get=None) -> dict:
     http_get = http_get or _default_get
     now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     try:
-        profiles = http_get(PROFILES_URL)
-        if not isinstance(profiles, list):
-            raise ValueError("unexpected profiles response")
-        fresh = [p.get("tokenAddress") for p in profiles
-                 if isinstance(p, dict)
-                 and p.get("chainId") == "solana"
-                 and p.get("tokenAddress")][:MAX_PROFILES]
+        fresh = fetch_fresh_profile_mints(http_get)
         wanted = list(dict.fromkeys(list(mints or []) + fresh))
         prices: dict = {}
         for i in range(0, len(wanted), _CHUNK):

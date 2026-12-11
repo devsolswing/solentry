@@ -1,0 +1,21 @@
+{# One graduated-coin card (shared by markets.html and the
+   /api/markets refresh). Icon + name + ticker, live unit price,
+   1h % (same points as the sparkline), market cap, 1h volume and
+   liquidity from the pair the feed read, and the GRADUATED
+   badge. A figure the pair does not report reads "—", never a
+   made-up number. Holders are not shown: no live source reports
+   holder counts. data-markets-mint lets the 5s markets refresh
+   match this card to the server's rows. #}
+<a class="markets-grad-card" href="{{ url_for('coin_detail', coin_id=t.mint) }}" data-markets-mint="{{ t.mint }}">
+  {% if t.image_url %}
+  <img class="coin-img" src="{{ t.image_url }}" alt="{{ t.name }} logo" loading="lazy">
+  {% else %}
+  <span class="coin-ico" aria-hidden="true">{{ t.symbol[:1] }}</span>
+  {% endif %}
+  <span class="coin-name"><strong>{{ t.name }}</strong><span class="muted small"> {{ t.symbol }}</span></span>
+  <span class="coin-price" data-live-price="{{ t.mint }}">{{ t.price_display }}</span>
+  <span data-live-change-1h="{{ t.mint }}" data-sparkline-pct-1h="{{ t.mint }}" class="coin-change">{% if t.change_1h_pct is not none %}<span class="{{ 'up' if t.change_1h_pct >= 0 else 'down' }}">{% if t.change_1h_pct >= 0 %}+{% endif %}{{ "%.1f"|format(t.change_1h_pct) }}% 1h</span>{% else %}<span class="muted">—</span>{% endif %}</span>
+  <span class="holdings-spark" data-sparkline-coin="{{ t.mint }}" aria-hidden="true">{% if t.sparkline_svg %}{{ t.sparkline_svg|safe }}{% endif %}</span>
+  <span class="muted small">MC {{ t.market_cap_display }} · Vol 1h {{ t.volume_h1_display }} · Liq {{ t.liquidity_display }}</span>
+  <span class="markets-grad-badge">GRADUATED</span>
+</a>

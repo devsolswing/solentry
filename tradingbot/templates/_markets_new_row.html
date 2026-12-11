@@ -1,0 +1,23 @@
+{# One new-coin row (shared by markets.html and the /api/markets
+   refresh). Icon + name + ticker, age since the pair was
+   created, live unit price, market cap and liquidity — all from
+   the pair the feed read, never invented. Holders are not shown:
+   no live source reports holder counts. data-markets-mint lets
+   the 5s markets refresh match this row to the server's rows. #}
+<a class="coin-row markets-new-row" href="{{ url_for('coin_detail', coin_id=t.mint) }}" data-markets-mint="{{ t.mint }}">
+  {% if t.image_url %}
+  <img class="coin-img" src="{{ t.image_url }}" alt="{{ t.name }} logo" loading="lazy">
+  {% else %}
+  <span class="coin-ico" aria-hidden="true">{{ t.symbol[:1] }}</span>
+  {% endif %}
+  <span class="markets-new-main">
+    <span class="markets-new-top">
+      <span class="coin-name"><strong>{{ t.name }}</strong><span class="muted small"> {{ t.symbol }}</span></span>
+      <span class="markets-new-age muted small">{{ t.age_display }}</span>
+    </span>
+    <span class="markets-new-bottom">
+      <span class="coin-price" data-live-price="{{ t.mint }}">{{ t.price_display }}</span>
+      <span class="muted small">MC {{ t.market_cap_display }} · Liq {{ t.liquidity_display }}</span>
+    </span>
+  </span>
+</a>
