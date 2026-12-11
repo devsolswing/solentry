@@ -164,6 +164,15 @@ h3 { font-size: 15px; margin: 14px 0 6px; }
 .passkeys-popup-add:active { background: #ffcf3d; }
 .passkeys-popup-add:disabled { opacity: .6; cursor: default; }
 #passkeys-popup .passkey-status { text-align: center; }
+/* Promo code popup (James, 2026-12-10): same card as the other
+   Settings popups. The "Home of the $GATE" motto sits under the
+   title in the same big white bold font as the title. The redeem
+   button is the app's gold button, full width. Popup inputs get
+   the photo's rounder corners; the gold border and dark fill come
+   from the global input rules. */
+.account-popup-motto { text-align: center; color: #fff; font-size: 22px; font-weight: 800; line-height: 1.2; margin: 0 0 14px; }
+#promo-code-popup input[type=text] { border-radius: 14px; }
+.promo-popup-redeem { width: 100%; margin-top: 14px; }
 /* Jerry-can fuel button (2026-11-24): the Buy $GATE trigger in
    the fuel row is a gold jerry-can icon next to "trades left",
    not a wide button — it opens the same Buy $GATE popup. */

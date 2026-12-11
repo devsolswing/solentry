@@ -39,7 +39,7 @@
       <span class="wallet-option-text"><b>Passkeys</b><small>Sign in with fingerprint, face or PIN</small></span>
       <span class="wallet-option-chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span>
     </a>
-    <a class="wallet-option-row" href="#promo-code">
+    <a class="wallet-option-row" href="#promo-code" data-promo-code-open>
       <span class="wallet-option-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 12 20 22 4 22 4 12"/><rect x="2" y="7" width="20" height="5"/><line x1="12" y1="22" x2="12" y2="7"/><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"/><path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/></svg></span>
       <span class="wallet-option-text"><b>Promo code</b><small>Redeem a code for free trades</small></span>
       <span class="wallet-option-chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span>
@@ -306,6 +306,43 @@
       </div>
     </div>
   </div>
+
+  {# Promo code popup (James, 2026-12-10): the Promo code row
+     opens this card instead of scrolling — same design language
+     as the Account details / Recovery Question popups (dark card,
+     thin gold border, red fox in a gold-ringed circle,
+     SECURE • PRIVATE • TRUSTED footer), with the "Home of the
+     $GATE" motto under the title in the same big white bold font
+     as the title, and one empty gold-bordered input labelled
+     "Promo code". The input starts EMPTY — no code value is ever
+     pre-filled or hinted at here. Redeem posts to the same
+     /settings/promo-code route as the inline form below, so an
+     invalid or already-used code shows the same generic error
+     and a valid code credits its trades the same way. The popup
+     opens ONLY from the Promo code tap — no timer, poll, or page
+     load ever opens it. #}
+  <div id="promo-code-popup" class="account-popup" hidden>
+    <div class="account-popup-card" role="dialog" aria-modal="true" aria-label="Promo code">
+      <form method="post" action="{{ url_for('settings_promo_code') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="button" class="account-popup-close" data-promo-code-close aria-label="Close">✕</button>
+        <img src="{{ url_for('static', filename='fox-red-480.jpg') }}" alt="SolEntry fox" class="account-popup-fox">
+        <p class="account-popup-name">Promo code</p>
+        <p class="account-popup-motto">Home of the $GATE</p>
+        <div class="account-popup-divider" aria-hidden="true"></div>
+        <div class="account-popup-rows">
+          <div class="account-popup-row">
+            <span class="account-popup-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 12 20 22 4 22 4 12"/><rect x="2" y="7" width="20" height="5"/><line x1="12" y1="22" x2="12" y2="7"/><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"/><path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/></svg></span>
+            <span class="account-popup-text"><label class="account-popup-label" for="promo-code-popup-input">Promo code</label><input id="promo-code-popup-input" name="code" type="text" maxlength="64" autocomplete="off" placeholder="Enter your promo code"></span>
+          </div>
+        </div>
+        <button class="btn big promo-popup-redeem" type="submit">Redeem code</button>
+        <div class="account-popup-foot">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
+          <span>SECURE &nbsp;•&nbsp; PRIVATE &nbsp;•&nbsp; TRUSTED</span>
+        </div>
+      </form>    </div>
+  </div>
   <script nonce="{{ csp_nonce }}">
   (function () {
     var popup = document.getElementById('account-details-popup');
@@ -407,6 +444,25 @@
       row.addEventListener('pointerup', cancelHold);
       row.addEventListener('pointerleave', cancelHold);
       row.addEventListener('pointercancel', cancelHold);
+    });
+  })();
+  (function () {
+    var popup = document.getElementById('promo-code-popup');
+    if (!popup) return;
+    function openPopup(e) {
+      if (e) e.preventDefault();
+      popup.hidden = false;
+    }
+    function closePopup() { popup.hidden = true; }
+    document.querySelectorAll('[data-promo-code-open]').forEach(function (el) {
+      el.addEventListener('click', openPopup);
+    });
+    document.querySelectorAll('[data-promo-code-close]').forEach(function (el) {
+      el.addEventListener('click', closePopup);
+    });
+    popup.addEventListener('click', function (e) { if (e.target === popup) closePopup(); });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && !popup.hidden) closePopup();
     });
   })();
   </script>
