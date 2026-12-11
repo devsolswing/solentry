@@ -21,6 +21,7 @@ import json
 import logging
 import re
 import time
+import uuid
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
@@ -212,6 +213,41 @@ def _client_ua() -> str:
     if not has_request_context():
         return ""
     return (request.user_agent.string or "")[:200]
+
+
+DEVICE_COOKIE = "solentry_device"
+DEVICE_COOKIE_MAX_AGE = 63_072_000  # 2 years, in seconds
+
+
+def _device_token() -> str:
+    """Persistent device token for the promo anti-abuse rule
+    (betasol, James 2026-12-10): a random UUID in a cookie,
+    created on first visit to Settings (or at redemption) and
+    kept afterwards, so a second account on the same device
+    cannot redeem the same one-per-device code again. A random
+    UUID, not a fingerprint — clearing the cookie (or switching
+    browsers) makes a new device, and the IP check is the second
+    leg. Not auth, not a secret: it only ever gates promo
+    redemptions. A forged or malformed cookie value is ignored
+    and a fresh token is minted instead."""
+    token = (request.cookies.get(DEVICE_COOKIE) or "").strip()
+    if len(token) == 32 and all(c in "0123456789abcdef"
+                                for c in token):
+        return token
+    return uuid.uuid4().hex
+
+
+def _maybe_set_device_cookie(resp, token: str):
+    """Persist the device token when the browser does not have
+    this one yet — never overwrite a matching token, or the same
+    device would look new on every visit. HttpOnly + Lax, no
+    Secure flag (tests run over plain HTTP; the value is a random
+    UUID, not a credential)."""
+    if (request.cookies.get(DEVICE_COOKIE) or "").strip() != token:
+        resp.set_cookie(DEVICE_COOKIE, token,
+                        max_age=DEVICE_COOKIE_MAX_AGE,
+                        httponly=True, samesite="Lax")
+    return resp
 
 
 def _log(app, user_id: int, kind: str, detail: str,
@@ -2424,7 +2460,10 @@ def register_routes(app: Flask) -> None:
             resp.headers["Cache-Control"] = (
                 "no-store, no-cache, must-revalidate")
             resp.headers["Pragma"] = "no-cache"
-        return resp
+        # Device token for the promo anti-abuse rule (betasol,
+        # James 2026-12-10): set on first visit to Settings, so
+        # it exists before the user ever opens the promo popup.
+        return _maybe_set_device_cookie(resp, _device_token())
 
     @app.route("/settings")
     @login_required
@@ -2487,23 +2526,29 @@ def register_routes(app: Flask) -> None:
         """Redeem a one-time promo code from the coupon box in
         Settings (James, 2026-11-24). A code works at most
         max_uses times IN TOTAL across all users — BetaGate1994
-        is one use, first redeemer only. Unknown and already-used
-        codes get the SAME generic error, so the response never
-        hints at which codes exist. On success the flash shows
-        the new trades-left balance (the header chip reads the
-        same ledger number on the redirected page)."""
+        is one use, first redeemer only. Unknown, expired and
+        already-used codes get the SAME generic error, so the
+        response never hints at which codes exist. On success the
+        flash shows the new trades-left balance (the header chip
+        reads the same ledger number on the redirected page).
+        betasol (James, 2026-12-10) also passes the device token
+        and client IP, so a second account on the same device or
+        network is refused — see redeem_promo_code."""
         _csrf_check()
         user = _current_user(app)
         code = request.form.get("code") or ""
-        result = gate_fuel_mod.redeem_promo_code(_db(app), user["id"],
-                                                 code)
+        device_token = _device_token()
+        result = gate_fuel_mod.redeem_promo_code(
+            _db(app), user["id"], code,
+            device_token=device_token, ip_address=_client_ip())
         if result is None:
             flash("Invalid or already used code.")
         else:
             flash(
                 f"Promo code accepted — {result['trades']} trades "
                 f"added. {result['trades_remaining']} trades left.")
-        return redirect(url_for("settings"))
+        resp = redirect(url_for("settings"))
+        return _maybe_set_device_cookie(resp, device_token)
 
     @app.route("/settings/recovery-question", methods=["POST"])
     @login_required

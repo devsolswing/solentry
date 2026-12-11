@@ -668,6 +668,21 @@ CREATE TABLE IF NOT EXISTS promo_codes (
         CHECK (scope IN ('global_once', 'per_account_once')),
     max_uses INTEGER CHECK (max_uses IS NULL OR max_uses >= 1),
     uses INTEGER NOT NULL DEFAULT 0 CHECK (uses >= 0),
+    -- expires_at is the last valid moment ("YYYY-MM-DD HH:MM:SS",
+    -- app clock, UTC) — NULL means the code never expires.
+    -- betasol (James, 2026-12-10) expires at the end of Sunday
+    -- 2027-01-24, 45 days after it was ordered. An expired code
+    -- matches no row, so it refuses with the same generic error
+    -- as an unknown code.
+    expires_at TEXT,
+    -- device_ip_once is the anti-bypass flag (betasol only, James
+    -- 2026-12-10): when 1, a redemption is also refused when the
+    -- same device token OR the same client IP already redeemed
+    -- this code — so making a new account on the same device or
+    -- network does not mint more free trades. 0 (the default,
+    -- BetaGate1994 and "Still on the gate") keeps the old
+    -- per-account / global behaviour exactly.
+    device_ip_once INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS promo_redemptions (
@@ -675,6 +690,12 @@ CREATE TABLE IF NOT EXISTS promo_redemptions (
     code TEXT NOT NULL,
     user_id INTEGER NOT NULL,
     trades INTEGER NOT NULL,
+    -- Device token (random UUID cookie) and client IP recorded at
+    -- redemption time — the audit trail for the device_ip_once
+    -- rule. NULL when the value was unavailable (the redemption
+    -- still went through on the per-account guard alone).
+    device_token TEXT,
+    ip_address TEXT,
     redeemed_at TEXT NOT NULL DEFAULT (datetime('now')),
     -- No account can ever redeem the same code twice, whatever
     -- the scope: this UNIQUE row is the per-user guard (and the
@@ -940,6 +961,15 @@ _MIGRATIONS = (
     ("trade_ledger", "preset_version", "TEXT"),
     ("bot_positions", "pit_exit_votes", "INTEGER NOT NULL DEFAULT 0"),
     ("bot_positions", "pit_exit_kind", "TEXT NOT NULL DEFAULT ''"),
+    # betasol promo code (James, 2026-12-10): expiry + one-per-
+    # device/IP flag on the code, device token + IP recorded on
+    # each redemption. Existing rows get NULL / 0, which means
+    # "never expires" and "old behaviour" — BetaGate1994 and
+    # "Still on the gate" are untouched by the new rule.
+    ("promo_codes", "expires_at", "TEXT"),
+    ("promo_codes", "device_ip_once", "INTEGER NOT NULL DEFAULT 0"),
+    ("promo_redemptions", "device_token", "TEXT"),
+    ("promo_redemptions", "ip_address", "TEXT"),
 )
 
 
@@ -1135,11 +1165,16 @@ def _seed_promo_codes(conn: sqlite3.Connection) -> None:
     BetaGate1994 grants 1000 trades, usable ONCE IN TOTAL
     (global_once, max_uses 1); "Still on the gate" — the signup
     code, the motto phrase itself — grants 50 trades, usable ONCE
-    PER ACCOUNT (per_account_once, no global cap). Idempotent
-    (INSERT OR IGNORE): re-running init_db never resets the uses
-    count or re-creates a spent code. Matching is exact
-    (case-sensitive, spaces significant) — "Still on the gate"
-    is lowercase gate, no $ and no question mark."""
+    PER ACCOUNT (per_account_once, no global cap). betasol
+    (James, 2026-12-10) grants 30 trades, once per account, and
+    expires at the end of Sunday 2027-01-24 (45 days after it was
+    ordered); it is also one-per-device/IP (device_ip_once 1), so
+    a second account on the same device or network cannot redeem
+    it again. Idempotent (INSERT OR IGNORE): re-running init_db
+    never resets the uses count or re-creates a spent code.
+    Matching is exact (case-sensitive, spaces significant) —
+    "Still on the gate" is lowercase gate, no $ and no question
+    mark; betasol is all lowercase."""
     conn.execute(
         "INSERT OR IGNORE INTO promo_codes (code, trades, scope, "
         "max_uses) VALUES ('BetaGate1994', 1000, 'global_once', 1)")
@@ -1147,6 +1182,10 @@ def _seed_promo_codes(conn: sqlite3.Connection) -> None:
         "INSERT OR IGNORE INTO promo_codes (code, trades, scope, "
         "max_uses) VALUES ('Still on the gate', 50, "
         "'per_account_once', NULL)")
+    conn.execute(
+        "INSERT OR IGNORE INTO promo_codes (code, trades, scope, "
+        "max_uses, expires_at, device_ip_once) VALUES ('betasol', "
+        "30, 'per_account_once', NULL, '2027-01-24 23:59:59', 1)")
 
 
 def _migrate(conn: sqlite3.Connection) -> None:

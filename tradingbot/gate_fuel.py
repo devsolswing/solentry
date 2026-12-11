@@ -767,12 +767,14 @@ def credit_purchase(db: sqlite3.Connection, user_id: int, bundle: dict,
 
 
 def redeem_promo_code(db: sqlite3.Connection, user_id: int,
-                      code: str) -> dict | None:
+                      code: str, device_token: str | None = None,
+                      ip_address: str | None = None) -> dict | None:
     """Redeem a one-time promo code from the coupon box in
     Settings (James, 2026-11-24). Returns {"trades",
-    "trades_remaining"} on success, None when the code is unknown
-    or already used up — the caller shows the same generic error
-    either way, so the response never hints at which codes exist.
+    "trades_remaining"} on success, None when the code is unknown,
+    expired, or already used up — the caller shows the same
+    generic error either way, so the response never hints at
+    which codes exist.
 
     Two scopes (promo_codes.scope):
     - 'global_once': usable at most max_uses times IN TOTAL
@@ -780,9 +782,10 @@ def redeem_promo_code(db: sqlite3.Connection, user_id: int,
       ONE conditional UPDATE (uses = uses + 1 WHERE code = ? AND
       uses < max_uses) — the rowcount decides.
     - 'per_account_once': every account can use it once ("Still
-      on the gate": the signup code, 50 trades). Enforced by the
-      UNIQUE(user_id, code) row in promo_redemptions — the
-      INSERT fails when this account already redeemed it.
+      on the gate": the signup code, 50 trades; betasol: 30
+      trades). Enforced by the UNIQUE(user_id, code) row in
+      promo_redemptions — the INSERT fails when this account
+      already redeemed it.
     Both guards run inside one BEGIN IMMEDIATE transaction, so
     two simultaneous redeems cannot both succeed: the second
     writer re-evaluates after the first commits and finds either
@@ -791,7 +794,29 @@ def redeem_promo_code(db: sqlite3.Connection, user_id: int,
     The match is EXACT (case-sensitive, no trimming, spaces
     significant): the code is BetaGate1994 as written — and
     "Still on the gate" is lowercase gate, no $ and no
-    question mark.
+    question mark; betasol is all lowercase.
+
+    Expiry (promo_codes.expires_at, betasol only so far): a code
+    whose expires_at has passed matches no row at all, so it
+    refuses exactly like an unknown code. betasol expires at the
+    end of Sunday 2027-01-24 (app clock, UTC).
+
+    One-per-device/IP (promo_codes.device_ip_once, betasol only
+    so far): when 1, the redemption is also refused when the
+    same device token OR the same client IP already redeemed
+    this code — a second account made on the same device or
+    network gets nothing. The check runs inside the same
+    transaction, so two simultaneous redeems from one device
+    cannot both slip through. It is a DETERRENT, not a wall:
+    clearing the device cookie (or switching browsers) makes a
+    new device token, and the IP leg can also catch an innocent
+    second person on the same household WiFi or mobile network
+    (shared IPs). When both values are missing the check cannot
+    run and the redemption falls back to the per-account guard
+    alone — in practice the route always passes an IP, so this
+    is a theoretical case only. Device tokens and IPs are
+    recorded on every redemption row (audit trail), whatever
+    the code.
 
     The grant lands in gate_fuel_purchases as a completed
     purchase with source 'promo' and promo_code set — visible
@@ -800,15 +825,24 @@ def redeem_promo_code(db: sqlite3.Connection, user_id: int,
     trades-left chip reads it, and reconcile_fuel never flags it
     as overdraw. No SOL moves, no $GATE moves: promo credit is
     testing fuel only, strictly to test mainnet before using
-    money to test."""
+    money to test.
+    """
     if not code:
         return None
+    device_token = device_token or None
+    # "unknown" is _client_ip()'s no-address sentinel, not an
+    # address: never record or match on it, or two unrelated
+    # users with no address would block each other.
+    ip_address = ip_address or None
+    if ip_address == "unknown":
+        ip_address = None
     _ensure_fuel_row(db, user_id)
     try:
         db.execute("BEGIN IMMEDIATE")
         row = db.execute(
-            "SELECT trades, scope, max_uses FROM promo_codes "
-            "WHERE code = ?", (code,)).fetchone()
+            "SELECT trades, scope, max_uses, device_ip_once FROM "
+            "promo_codes WHERE code = ? AND (expires_at IS NULL "
+            "OR expires_at > datetime('now'))", (code,)).fetchone()
         if row is None:
             db.rollback()
             return None
@@ -826,10 +860,22 @@ def redeem_promo_code(db: sqlite3.Connection, user_id: int,
         else:
             db.rollback()
             return None
+        if row["device_ip_once"]:
+            clash = db.execute(
+                "SELECT 1 FROM promo_redemptions WHERE code = ? "
+                "AND ((? IS NOT NULL AND device_token = ?) OR "
+                "(? IS NOT NULL AND ip_address = ?)) LIMIT 1",
+                (code, device_token, device_token,
+                 ip_address, ip_address)).fetchone()
+            if clash is not None:
+                db.rollback()
+                return None
         try:
             db.execute(
                 "INSERT INTO promo_redemptions (code, user_id, "
-                "trades) VALUES (?, ?, ?)", (code, user_id, trades))
+                "trades, device_token, ip_address) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (code, user_id, trades, device_token, ip_address))
         except sqlite3.IntegrityError:
             db.rollback()
             return None
@@ -865,6 +911,8 @@ def redeem_promo_code(db: sqlite3.Connection, user_id: int,
     scope_note = ("one-time code, now used"
                   if scope == "global_once" else
                   "once-per-account code, this account has used it")
+    if row["device_ip_once"]:
+        scope_note += " (one per device/IP)"
     _log_activity(
         db, user_id, "gate_fuel_promo",
         f"GATEkeeper credited {trades} trades (promo code {code} — "
