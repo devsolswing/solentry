@@ -173,6 +173,29 @@ h3 { font-size: 15px; margin: 14px 0 6px; }
 .account-popup-motto { text-align: center; color: #fff; font-size: 22px; font-weight: 800; line-height: 1.2; margin: 0 0 14px; }
 #promo-code-popup input[type=text] { border-radius: 14px; }
 .promo-popup-redeem { width: 100%; margin-top: 14px; }
+/* Wallet Backup popup (James, 2026-12-10): the Wallet row opens
+   this card instead of scrolling — SAME shell as ALL the other
+   Settings popups (Account details, Recovery Question, Passkeys,
+   Promo code: .account-popup / .account-popup-card), so this
+   popup has the same design, layout, sizing, and shine as the
+   rest — same gold glow on the card and the fox ring. No Wallet
+   Backup popup existed before this build (Settings -> Wallet
+   was only the inline #wallet-backup section); the photo is the
+   design for this new popup. Gold cigar fox, photo's text
+   verbatim, password input + red Enter button side by side,
+   key box + copy button once unlocked. Popup inputs get the
+   same 14px corners as the Recovery popup's. */
+.wallet-backup-text { color: #fff; font-size: 15px; line-height: 1.5; margin: 0 4px 14px; }
+.wallet-backup-password-label svg { width: 18px; height: 18px; vertical-align: -3px; }
+.wallet-backup-password-row { display: flex; gap: 10px; align-items: stretch; margin-top: 4px; }
+.wallet-backup-password-row input[type=password] { flex: 1 1 auto; min-width: 0; margin-top: 0; }
+#wallet-backup-popup input[type=password], #wallet-backup-popup input[type=text] { border-radius: 14px; }
+.wallet-backup-enter { flex: 0 0 auto; background: #dc2626; color: #fff; border: 2px solid #ef4444; border-radius: 14px; padding: 12px 18px; font-size: 16px; font-weight: 800; cursor: pointer; }
+.wallet-backup-enter:active { background: #b91c1c; }
+.wallet-backup-key-row { display: flex; gap: 10px; align-items: stretch; margin-top: 4px; }
+.wallet-backup-key-row input[type=text] { flex: 1 1 auto; min-width: 0; margin-top: 0; font-size: 13px; }
+.wallet-backup-copy { flex: 0 0 auto; min-width: 56px; background: #000; color: #ffd700; border: 2px solid #ffb300; border-radius: 14px; cursor: pointer; display: flex; align-items: center; justify-content: center; padding: 0 10px; }
+.wallet-backup-copy svg { width: 26px; height: 26px; }
 /* Jerry-can fuel button (2026-11-24): the Buy $GATE trigger in
    the fuel row is a gold jerry-can icon next to "trades left",
    not a wide button — it opens the same Buy $GATE popup. */

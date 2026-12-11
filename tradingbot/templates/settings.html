@@ -44,7 +44,7 @@
       <span class="wallet-option-text"><b>Promo code</b><small>Redeem a code for free trades</small></span>
       <span class="wallet-option-chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span>
     </a>
-    <a class="wallet-option-row" href="#wallet-backup">
+    <a class="wallet-option-row" href="#wallet-backup" data-wallet-backup-open>
       <span class="wallet-option-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></span>
       <span class="wallet-option-text"><b>Wallet</b><small>Back up and export your wallet key</small></span>
       <span class="wallet-option-chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span>
@@ -343,6 +343,73 @@
         </div>
       </form>    </div>
   </div>
+  {# Wallet Backup popup (James, 2026-12-10): the Wallet row opens
+     this card instead of scrolling — built on the SAME shell as
+     ALL the other Settings popups (Account details, Recovery
+     Question, Passkeys, Promo code): .account-popup /
+     .account-popup-card, so this popup has the same design,
+     layout, sizing, and shine as the rest of them — same dark
+     gradient card, 2px gold border, 24px radius, 420px max
+     width, same gold glow on the card and the fox ring, same
+     SECURE • PRIVATE • TRUSTED footer. James's photo showed the
+     two windows at different sizes and it looked sloppy. NOTE: no Wallet Backup popup existed before
+     this build — Settings -> Wallet was only the inline
+     #wallet-backup section below, and the photo is the design for
+     this new popup, so the popup was BUILT, not restyled. Content
+     is the photo's: gold cigar fox (fox-gold-480.jpg — NOT the
+     red fox), "Wallet Backup" title, the photo's explanatory text
+     verbatim, PASSWORD label + password input + red Enter button
+     (posts to the same /settings/wallet-export route as the
+     inline form), and the key box + copy button once unlocked.
+     The key is shown ONLY after the password POST — the GET never
+     has it. After the unlock POST the page renders with the popup
+     OPEN (no `hidden`) showing the key box, the same way the
+     inline section shows it today; X / overlay tap / Escape close
+     it. The inline section below stays untouched as the no-JS
+     fallback, and the row keeps href="#wallet-backup" for it. #}
+  <div id="wallet-backup-popup" class="account-popup"{% if not wallet_key %} hidden{% endif %}>
+    <div class="account-popup-card" role="dialog" aria-modal="true" aria-label="Wallet Backup">
+      <button type="button" class="account-popup-close" data-wallet-backup-close aria-label="Close">✕</button>
+      <img src="{{ url_for('static', filename='fox-gold-480.jpg') }}" alt="SolEntry fox" class="account-popup-fox">
+      <p class="account-popup-name">Wallet Backup</p>
+      <p class="wallet-backup-text">Your current password unlocks the private key. They are encrypted together to secure your account. yourself. Remember to backup your signer bot ID for support to track account details.</p>
+      <div class="account-popup-divider" aria-hidden="true"></div>
+      {% if wallet_key %}
+      <div id="wallet-backup-key-box">
+        <p><strong>Your wallet private key:</strong></p>
+        <div class="wallet-backup-key-row">
+          <input type="text" readonly value="{{ wallet_key }}" id="wallet-backup-key" aria-label="Wallet private key">
+          <button class="wallet-backup-copy" type="button" data-copy="{{ wallet_key }}" aria-label="Copy private key"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
+        </div>
+        <p><button class="btn ghost" type="button" id="wallet-backup-hide">Hide key</button></p>
+        <p class="muted small">This key hides itself in 60 seconds. Copy it now and store it somewhere safe — not in a chat, not in a screenshot you share.</p>
+      </div>
+      <script nonce="{{ csp_nonce }}">
+      (function () {
+        var box = document.getElementById('wallet-backup-key-box');
+        if (!box) return;
+        function hide() { box.remove(); }
+        setTimeout(hide, 60000);
+        var btn = document.getElementById('wallet-backup-hide');
+        if (btn) btn.addEventListener('click', hide);
+      })();
+      </script>
+      {% else %}
+      <form method="post" action="{{ url_for('settings_wallet_export') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label class="account-popup-label wallet-backup-password-label" for="wallet-backup-password"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg> Password</label>
+        <div class="wallet-backup-password-row">
+          <input id="wallet-backup-password" name="password" type="password" required autocomplete="current-password" placeholder="Enter password to unlock private key">
+          <button class="wallet-backup-enter" type="submit">✓ Enter</button>
+        </div>
+      </form>
+      {% endif %}
+      <div class="account-popup-foot">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
+        <span>SECURE &nbsp;•&nbsp; PRIVATE &nbsp;•&nbsp; TRUSTED</span>
+      </div>
+    </div>
+  </div>
   <script nonce="{{ csp_nonce }}">
   (function () {
     var popup = document.getElementById('account-details-popup');
@@ -458,6 +525,30 @@
       el.addEventListener('click', openPopup);
     });
     document.querySelectorAll('[data-promo-code-close]').forEach(function (el) {
+      el.addEventListener('click', closePopup);
+    });
+    popup.addEventListener('click', function (e) { if (e.target === popup) closePopup(); });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && !popup.hidden) closePopup();
+    });
+  })();
+  (function () {
+    // Wallet Backup popup (James, 2026-12-10): same open/close as
+    // the other Settings popups (X, overlay tap, Escape). The
+    // popup opens from the Wallet tap; after the unlock POST the
+    // server renders it OPEN (no `hidden`) showing the key box,
+    // because the key only exists in that one response.
+    var popup = document.getElementById('wallet-backup-popup');
+    if (!popup) return;
+    function openPopup(e) {
+      if (e) e.preventDefault();
+      popup.hidden = false;
+    }
+    function closePopup() { popup.hidden = true; }
+    document.querySelectorAll('[data-wallet-backup-open]').forEach(function (el) {
+      el.addEventListener('click', openPopup);
+    });
+    document.querySelectorAll('[data-wallet-backup-close]').forEach(function (el) {
       el.addEventListener('click', closePopup);
     });
     popup.addEventListener('click', function (e) { if (e.target === popup) closePopup(); });
