@@ -347,7 +347,8 @@ class TestRexRuleset(RexBase):
     def test_preset_bots_lists_rex_last(self):
         names = [p["name"] for p in preset_bots()]
         self.assertEqual(names, ["Clyde", "Trenches", "Scanner",
-                                 "Gnat", "Pit Sweeper", "Middy", "Rex"])
+                                 "Gnat", "Pit Sweeper", "Middy", "Rex",
+                                 "Atom Agent"])
         rex = next(p for p in preset_bots() if p["key"] == "rex")
         self.assertEqual(rex["endpoint"], "bot_preset_rex")
         self.assertEqual(rex["notes"], REX_NOTES)

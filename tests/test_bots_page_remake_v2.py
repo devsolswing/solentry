@@ -71,6 +71,7 @@ EXPECTED_RULES = {
     "Pit Sweeper v1.0": "bold · Buy 25% · Stop 4.9% · Max 1",
     "Middy": "bold · Buy 20% · Stop 5.5% · Max 2",
     "Rex": "bold · Buy 20% · Stop 1% · Max 2",
+    "Atom Agent": "bold · Buy 15% · Stop 10% · Max 3",
 }
 
 
@@ -281,7 +282,7 @@ class TestBotsRemakeV2Fit(UiBase):
 
 
 class TestBotsRemakeV2Popup(UiBase):
-    """The Presets popup: 7 presets, per-user stats, tap to
+    """The Presets popup: 8 presets, per-user stats, tap to
     create. The carousel swap and the 6-second timer are gone."""
 
     def _popup(self, html):
@@ -326,7 +327,7 @@ class TestBotsRemakeV2Popup(UiBase):
         self.assertNotIn("#active-bots-list form[data-preset-item]",
                          css)
 
-    def test_popup_lists_exactly_seven_presets_in_order(self):
+    def test_popup_lists_exactly_eight_presets_in_order(self):
         self._choose_mode("paper")
         html = self._html("/bots")
         popup = self._popup(html)
@@ -334,18 +335,18 @@ class TestBotsRemakeV2Popup(UiBase):
         expected = [p["name"] for p in preset_bots()]
         expected[expected.index("Pit Sweeper")] = "Pit Sweeper v1.0"
         self.assertEqual(names, expected)
-        self.assertEqual(len(names), 7)
+        self.assertEqual(len(names), 8)
         # Each row is a POST form to that preset's create route,
         # with a Preset badge, a rules line and a stats line.
         for p in preset_bots():
             self.assertIn('action="/bots/preset/%s"' % p["key"], popup)
-        self.assertEqual(popup.count('class="badge preset"'), 7)
+        self.assertEqual(popup.count('class="badge preset"'), 8)
         for name, rules in EXPECTED_RULES.items():
             self.assertIn(name, popup)
             self.assertIn(rules, popup)
         # No trades yet: every row shows "Win rate —", never a
         # guess and never another user's numbers.
-        self.assertEqual(popup.count("Win rate —"), 7)
+        self.assertEqual(popup.count("Win rate —"), 8)
         self.assertNotIn("Win rate 0%", popup)
         for stats in PREVIEW_STATS:
             self.assertNotIn(stats, popup)

@@ -375,6 +375,20 @@ CREATE TABLE IF NOT EXISTS bot_buy_cooldowns (
     FOREIGN KEY (bot_id) REFERENCES bots (id)
 );
 
+-- Atom Agent breaker (James, 2026-12-11): 3 losses in a row stops
+-- the agent until the user switches it back on. One row per atom
+-- bot. tripped_at is set when the breaker trips and cleared ONLY
+-- by the user turning silent trading back on (the acknowledgement);
+-- ack_ledger_id is the newest losing trade_ledger row the user has
+-- acknowledged, so the same streak never re-trips after a
+-- switch-on, but one more loss after it stops the agent again.
+CREATE TABLE IF NOT EXISTS atom_breaker_state (
+    bot_id INTEGER PRIMARY KEY,
+    tripped_at TEXT,
+    ack_ledger_id INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (bot_id) REFERENCES bots (id)
+);
+
 -- Tuning build 2026-11-15: signal-outcome log. One row per entry
 -- the four-part signal gate (or, for signals-kind bots, the 24h
 -- signal) approved, recording the signal's features at entry; the

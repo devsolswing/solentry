@@ -87,14 +87,15 @@ class TestBotsPresets(UiBase):
         self.assertNotIn(".bot-carousel [hidden]", css)
         self.assertNotIn("data-preset-item", css)
 
-    def test_preset_popup_is_seven_buttons(self):
+    def test_preset_popup_is_eight_buttons(self):
         """Owner (2026-11-11) + Gnat (2026-11-21) + Pit Sweeper
         (2026-11-23) + Middy (2026-11-24) + Trenches returned
         (2026-11-24) + Rex (2026-12-03) + Scanner's first card
-        (v2 remake, 2026-12-08): the popup is BUTTONS ONLY — no
-        description, no rules text, no notes. Seven buttons,
-        Clyde, Trenches, Scanner, Gnat, Pit Sweeper, Middy and
-        Rex, each like an active bot card (icon, name, gold
+        (v2 remake, 2026-12-08) + Atom Agent (2026-12-11): the
+        popup is BUTTONS ONLY — no description, no rules text,
+        no notes. Eight buttons, Clyde, Trenches, Scanner,
+        Gnat, Pit Sweeper, Middy, Rex and Atom Agent, each like
+        an active bot card (icon, name, gold
         Preset pill, rules line, stats line), each POSTing to
         create its preset."""
         self._choose_mode("paper")
@@ -103,15 +104,15 @@ class TestBotsPresets(UiBase):
         # carousel, and there is no separate preset list element.
         self.assertNotIn("preset-list", html)
         popup = self._popup(html)
-        # Seven POST forms, to the seven create routes — in the
+        # Eight POST forms, to the eight create routes — in the
         # preset_bots() order.
-        self.assertEqual(popup.count("<form"), 7)
+        self.assertEqual(popup.count("<form"), 8)
         for key in ("clyde", "trenches", "scanner", "gnat", "pit",
-                    "middy", "rex"):
+                    "middy", "rex", "atom"):
             self.assertIn('action="/bots/preset/%s"' % key, popup)
         order = [popup.find('action="/bots/preset/%s"' % key)
                  for key in ("clyde", "trenches", "scanner", "gnat",
-                             "pit", "middy", "rex")]
+                             "pit", "middy", "rex", "atom")]
         self.assertEqual(order, sorted(order),
                          "preset rows out of order")
         # The button IS the card: same classes as a bot card.
@@ -213,7 +214,8 @@ class TestBotsPresets(UiBase):
     def test_preset_bots_order(self):
         names = [p["name"] for p in preset_bots()]
         self.assertEqual(names, ["Clyde", "Trenches", "Scanner",
-                                 "Gnat", "Pit Sweeper", "Middy", "Rex"])
+                                 "Gnat", "Pit Sweeper", "Middy", "Rex",
+                                 "Atom Agent"])
 
     def test_create_clyde_from_preset(self):
         self._choose_mode("paper")

@@ -403,10 +403,11 @@ class TestPitRuleset(PitBase):
     def test_preset_bots_order(self):
         names = [p["name"] for p in preset_bots()]
         self.assertEqual(names, ["Clyde", "Trenches", "Scanner",
-                                 "Gnat", "Pit Sweeper", "Middy", "Rex"])
+                                 "Gnat", "Pit Sweeper", "Middy", "Rex",
+                                 "Atom Agent"])
         pit = next(p for p in preset_bots() if p["key"] == "pit")
         self.assertEqual(pit["endpoint"], "bot_preset_pit")
-        self.assertEqual(preset_bots()[-1]["key"], "rex")
+        self.assertEqual(preset_bots()[-1]["key"], "atom")  # Atom Agent joined last (2026-12-11)
 
     def test_summary_states_the_worst_case(self):
         # The summary never promises "never lose more than the

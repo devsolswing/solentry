@@ -103,7 +103,7 @@ from .scanner import (BUY_FILTER_DEFAULT, BUY_FILTER_KEYS, REGIME_DEFAULT,
 
 RULE_VERSION = 1
 RULE_KINDS = ("trenches", "signals", "scanner", "gnat", "pit", "middy",
-              "rex")
+              "rex", "atom")
 RULE_SOURCES = ("pump.fun", "pumpswap", "dexscreener")
 
 # Windows the feeds provide, in seconds -> buy-metric name. The
@@ -1275,6 +1275,252 @@ REX_NOTES = [
 ]
 
 
+# --- Atom Agent preset (2026-12-11): James's spec, honest-mapped --
+# "Super all knowing bot that buys coins at launch and sells at a
+# take profit of 25%... aiming for a coin that will graduate and
+# not dump... never buy a dead coin or one about to rug" (James,
+# 2026-12-11 16:47 MST), then settled by him the same evening:
+# stop loss 10%, take profit 39% sell ALL (no ladder), enter only
+# once a coin is verified by filters, deep checks on only a few
+# coins, position size 15% of balance, max 3 coins open, and the
+# breaker — 3 losses in a row and the agent stops until the user
+# switches it back on. Paper first (his "Yes" to paper-first,
+# 2026-12-11 17:12 MST): the preset creates a paper bot, silent
+# off, and cannot be created in real mode from the preset card.
+# Remy's rulebook (proposed 2026-12-11, not objected to) is the
+# two-stage verification below. Every number James did not give
+# is a REMY DEFAULT awaiting his call — labelled so in the
+# MANIFEST and in rules.ATOM_NOTES. No bot is all-knowing: the
+# honest map in ATOM_NOTES states which of his asks the data can
+# enforce and which it cannot (dev history, bundled launches,
+# socials real-vs-fake, hype/news) — closest versions enforced,
+# never faked.
+ATOM_CATEGORY = "Atom Agent"
+ATOM_PRESET_NAME = "Atom Agent"
+ATOM_SCAN_INTERVAL_SECONDS = 30
+# Entry is verification-led, not gain-chasing: the 5-minute gain
+# floor only proves the coin is alive and moving while the
+# filters verify it. REMY DEFAULT — James gave no gain floor.
+ATOM_BUY_GAIN_PCT = 1.0
+ATOM_BUY_WINDOW_SECONDS = 300
+ATOM_BUY_SIZE_PCT = 15
+ATOM_MAX_OPEN_TRADES = 3
+ATOM_STOP_LOSS_PCT = 10.0
+ATOM_TAKE_PROFIT_PCT = 39.0
+ATOM_MAX_NEW_PER_SCAN = 1
+# Stage 1 fast-filter defaults (all REMY DEFAULTS): at least one
+# published social/website link; at least 25 buy transactions in
+# the 5-minute bucket (the feed has no unique-buyer count — txn
+# count is the closest version); buys at least 1.5x sells; pair
+# at most 30 minutes old (early, with room to run — the gain
+# floor needs ~5 minutes of the loop's own marks, so the
+# effective window is roughly minutes 5 to 30).
+ATOM_MIN_SOCIAL_LINKS = 1
+ATOM_MIN_BUYS_5M = 25
+ATOM_MIN_BUY_SELL_RATIO = 1.5
+ATOM_MAX_AGE_MINUTES = 30
+# Stage 2 deep-check defaults (REMY DEFAULTS): bonding curve
+# 10-70% filled (proven but early — past 70% the room to +39%
+# before graduation is thin and the never-chase rule bites);
+# top-10 concentration cap 15% (stricter than the engine's 21%
+# standard, looser than Clyde's 12%).
+ATOM_CURVE_MIN_PCT = 10.0
+ATOM_CURVE_MAX_PCT = 70.0
+ATOM_TOP10_CONCENTRATION_PCT = 15.0
+# Time stop (REMY DEFAULTS): held 30 minutes without reaching
+# +5% means the coin went nowhere — sell all, dead money out.
+ATOM_TIME_STOP_SECONDS = 1800
+ATOM_TIME_STOP_MAX_GAIN_PCT = 5.0
+# Trailing protection (REMY DEFAULTS, conservative): arms only
+# once the peak reaches +25% (near the +39% take-profit), then
+# sells all on an 8% pullback from the peak — a run toward +39%
+# that dumps still pays something. Below +25% there is no
+# trailing exit; the -10% stop and rug sell own the downside.
+ATOM_TRAIL_ARM_PCT = 25.0
+ATOM_TRAIL_PCT = 8.0
+# Breaker (James, 2026-12-11): 3 losses in a row stops the
+# agent until the user switches it back on.
+ATOM_LOSS_STREAK_LIMIT = 3
+
+ATOM_RULES = {
+    "version": 1,
+    "kind": "atom",
+    "scan_sources": ["pump.fun", "pumpswap"],
+    "scan_interval_seconds": ATOM_SCAN_INTERVAL_SECONDS,
+    "buy": {"metric": "gain_5m_pct",
+            "window_seconds": ATOM_BUY_WINDOW_SECONDS,
+            "threshold_pct": ATOM_BUY_GAIN_PCT,
+            "pick": "strongest"},
+    # The exit is the +39% take-profit (sell ALL, no ladder —
+    # James's rule), NOT the ladder: the single rung below is
+    # the validator's required backstop — it only fires at
+    # +1000%, long after the take-profit / stop / rug sell /
+    # time stop have closed any real position. Same shape as
+    # Middy's and Rex's backstop rungs.
+    "sell_ladder": [{"pct_of_position": 100.0, "profit_pct": 1000.0}],
+    "trailing_stop_pct": ATOM_TRAIL_PCT,
+    # Take-profit (James, 2026-12-11): sell ALL at +39% from the
+    # buy price. No ladder.
+    "take_profit_pct": ATOM_TAKE_PROFIT_PCT,
+    "rug_sell": dict(RUG_SELL_DEFAULT),
+    "top10_rug": {"drop_pct": 10.0,
+                  "concentration_pct": ATOM_TOP10_CONCENTRATION_PCT,
+                  "slow_climb_sell_pct": 0.0,
+                  "check_interval_seconds": 15.0},
+    # Buy filter (REMY DEFAULTS): $1,000 of 5-minute volume,
+    # buys outnumbering sells, signal at least 1%, and Middy's
+    # turnover gate (5-minute volume / market cap at least
+    # 0.01) so a big coin with thin flow fails. All six keys
+    # are stated: the validator fills any missing key from the
+    # shared default, so omitting one would silently change
+    # the gate.
+    "buy_filter": {"min_volume_5m_usd": 1000.0,
+                   "require_buy_dominance": True,
+                   "min_signal_pct": ATOM_BUY_GAIN_PCT,
+                   "min_market_cap_usd": 0.0,
+                   "max_market_cap_usd": 0.0,
+                   "min_turnover_ratio": 0.01},
+    "max_new_positions_per_scan": ATOM_MAX_NEW_PER_SCAN,
+    "max_hold_seconds": ATOM_TIME_STOP_SECONDS,
+}
+
+
+def atom_ruleset() -> dict:
+    """A fresh copy of the Atom Agent preset."""
+    return copy.deepcopy(ATOM_RULES)
+
+
+# Rules Atom Agent states that the engine cannot enforce as
+# written. Shown on the preset list, in plain words, next to the
+# enforced rules — never dropped, never pretended to be enforced.
+ATOM_NOTES = [
+    "Entry — only once a coin is verified by filters, deep "
+    "checks on only a few coins (James, 2026-12-11). ENFORCED "
+    "as two stages: stage 1 fast filters screen every fresh "
+    "launch on feed data (socials published, buy pressure, "
+    "age, copycat check, volume/turnover/dominance buy filter, "
+    "1% 5-minute gain floor); only stage-1 survivors are "
+    "recorded, and on a later scan the few recorded survivors "
+    "get the stage 2 deep check (stage 1 re-verified, bonding "
+    "curve 10-70% filled read on-chain, metadata URI present) "
+    "plus the pre-buy scam gate (top-10 under 15%, mint/freeze "
+    "authority revoked, usable metadata). A coin that fails "
+    "any check, or whose data cannot be read, is never bought "
+    "— fail-closed. If the coin pumped past the curve band "
+    "while verification ran, it is skipped — never chase.",
+    "Entry — dev wallet history (has this creator rugged "
+    "before, how fast did he sell): NOT enforced — no data "
+    "source in the app carries the creator. The DexScreener "
+    "feed has no creator field, the bonding-curve parse reads "
+    "reserves only, and the pump.fun API is Cloudflare-blocked "
+    "server-side. Closest protection enforced: the top-10 "
+    "concentration cap (15% — a dev who loaded up at creation "
+    "shows up there), the mint/freeze scam gate, and the "
+    "top-10 dump watch on held coins. A dev-history blacklist "
+    "is never faked.",
+    "Entry — no bundled launch (one actor sniping through many "
+    "wallets in the creation block): NOT enforced — no feed "
+    "carries block-level trade data (the Middy lesson). "
+    "Closest protection enforced: the 15% top-10 cap plus the "
+    "buy-pressure gates — a bundle that owns the coin shows "
+    "up as concentration, and a bundle with no real buyers "
+    "behind it fails the buy-count and ratio gates.",
+    "Entry — socials real vs fake (account age, followers, "
+    "engagement): NOT enforced — that needs social APIs the "
+    "app does not have. Closest version enforced: at least "
+    "one published social/website link in the pair metadata "
+    "and a non-empty on-chain metadata URI. Presence only — "
+    "whether a link is live or an account is real is never "
+    "claimed.",
+    "Entry — hype, trend and news (surf the web, see what is "
+    "about to gain): NOT enforced as written — the app has no "
+    "news or social feed and no per-coin web research in the "
+    "loop. Closest version enforced: measured flow — buy "
+    "transactions, buy/sell ratio, 5-minute volume and "
+    "turnover — which is what hype looks like in the only "
+    "data the app actually has. A coin gaining with no flow "
+    "behind it is filtered, never bought.",
+    "Entry — unique buyers arriving: closest version — the "
+    "feed gives 5-minute buy/sell transaction counts, not "
+    "unique wallets. Atom Agent requires at least 25 buy "
+    "transactions and buys at least 1.5x sells in the bucket "
+    "(REMY DEFAULTS). One wallet buying 25 times would pass "
+    "the count; the ratio, volume, turnover and top-10 gates "
+    "are the counterweight, and the limit is stated, not "
+    "hidden.",
+    "Entry — copycat check: closest version — a coin whose "
+    "symbol matches another coin in the same scan that is "
+    "older or bigger is rejected as the copy. The scan only "
+    "sees the freshest listings, so a copycat of a coin that "
+    "pumped yesterday is NOT caught by this check — the other "
+    "filters still apply to it.",
+    "Exits — sell ALL at +39% profit (James, 2026-12-11). No "
+    "ladder. ENFORCED: a held position at or above +39% sells "
+    "ALL at market on the next loop pass. The sell ladder is "
+    "a backstop only (100% at +1000%) and never fires first. "
+    "Honest math, stated plainly: +39% / -10% needs to win "
+    "about 1 in 4 trades after fees to break even — paper "
+    "trading is where the filters prove whether they can.",
+    "Exits — stop loss 10% from the buy price (James, "
+    "2026-12-11), on the bot row. ENFORCED in the loop and on "
+    "the tick-driven fast-exit thread. Honest limit: a rug "
+    "can gap straight through the stop to near zero in one "
+    "block — the stop is a trigger, not a guaranteed fill. "
+    "Position size (15%, max 3 open) is the real protection.",
+    "Exits — rug sell overrides take-profit and stop: sell "
+    "ALL on a 15% drop in about a minute or a 25% fall in "
+    "5 minutes, checked first on every price update; the "
+    "top-10 watch also sells ALL when the top holders' "
+    "combined holdings drop 10% from their peak, or their "
+    "share of supply reaches 15%. Price- and holder-based — "
+    "the feed cannot see the dev's wallet, so a dev dump "
+    "shows up as the price and the top-10 total falling.",
+    "Exits — time stop and trailing protection (REMY "
+    "DEFAULTS): held 30 minutes without reaching +5% sells "
+    "ALL (a coin that went nowhere is dead money); once the "
+    "peak reaches +25%, an 8% pullback from the peak sells "
+    "ALL, so a run toward +39% that dumps still pays "
+    "something. Below +25% there is no trailing exit.",
+    "Breaker — 3 losses in a row stops the agent until the "
+    "user switches it back on (James, 2026-12-11). ENFORCED: "
+    "a loss is a closed sell with negative P&L in the trade "
+    "ledger; a winning close resets the streak; a breakeven "
+    "or unknown-P&L close neither counts nor resets. On the "
+    "third straight loss, new buys stop at once, open "
+    "positions keep their exits (a stopped bot never strands "
+    "a position without its stop loss), and the bot switches "
+    "itself OFF as soon as it is flat. It stays off until "
+    "the user turns silent trading back on — that switch-on "
+    "is the acknowledgement, and one more loss after it "
+    "stops the agent again.",
+    "Speed — really fast trades: closest version — entries "
+    "run on the 30-second scan with verification across two "
+    "scans, so a buy lands about 30 seconds after a coin "
+    "first passes stage 1, never in the launch block. The "
+    "hard exits (stop, rug sell, trailing) also run on the "
+    "tick-driven fast-exit thread. Sub-second sniping is NOT "
+    "enforced and is not what this bot is: James picked "
+    "verified entry over first-seconds entry.",
+    "Paper first: the preset creates a paper bot, silent "
+    "off — Atom Agent cannot be created in real mode from "
+    "the preset card. Paper fills at live prices, but paper "
+    "results do not prove real-money results: real slippage "
+    "and rug gap-through differ, and a paper win rate is "
+    "never presented as real profit.",
+    "Defaults awaiting James's call (Remy's, not his): "
+    "30-second scan, max 1 new buy per scan, 1% 5-minute "
+    "gain floor, $1,000 5-minute volume floor, turnover at "
+    "least 0.01, at least 25 buy transactions and buys at "
+    "least 1.5x sells in 5 minutes, pair at most 30 minutes "
+    "old, curve band 10-70%, top-10 cap 15%, time stop "
+    "30 minutes under +5%, trailing arms at +25% with an 8% "
+    "pullback, 30-minute re-buy cooldown after a losing "
+    "close. James's numbers are NOT defaults: 15% size, "
+    "max 3 open, -10% stop, +39% sell-all take-profit, "
+    "3-loss breaker, verified entry, deep checks on a few.",
+]
+
+
 def preset_bots() -> list:
     """The preset bots, in list order — Clyde first, then the
     existing presets. Each entry carries a fresh copy of its rule
@@ -1338,6 +1584,14 @@ def preset_bots() -> list:
          "rules": rex_ruleset(),
          "notes": list(REX_NOTES),
          "endpoint": "bot_preset_rex"},
+        {"key": "atom",
+         "name": ATOM_PRESET_NAME,
+         "tagline": "Verified-entry hunter — filters first, "
+                    "deep check, sell all at +39%, 10% stop.",
+         "category": ATOM_CATEGORY,
+         "rules": atom_ruleset(),
+         "notes": list(ATOM_NOTES),
+         "endpoint": "bot_preset_atom"},
     ]
 
 
@@ -1414,18 +1668,20 @@ def validate_ruleset(raw, bot=None):
                      "and PumpSwap), 'scanner' (snipe gainers in "
                      "3 minutes), 'gnat' (curve + buy-pressure sniper), "
                      "'pit' (top-mover sniper), 'middy' (mid-exposure "
-                     "sniper), 'rex' (1-minute scalper) "
+                     "sniper), 'rex' (1-minute scalper), 'atom' "
+                     "(verified-entry hunter) "
                      "or 'signals' (your own coin list).")
     interval = raw.get("scan_interval_seconds")
     if not isinstance(interval, int) or isinstance(interval, bool) \
             or not 10 <= interval <= 3600:
         return _fail("Scan interval must be between 10 and 3600 seconds.")
     sources = raw.get("scan_sources", [])
-    if kind in ("trenches", "scanner", "gnat", "pit", "middy", "rex"):
+    if kind in ("trenches", "scanner", "gnat", "pit", "middy",
+                    "rex", "atom"):
         if not isinstance(sources, list) or not sources:
-            return _fail("A trenches, scanner, gnat, pit, middy or rex "
-                         "rule set needs at least one scan source "
-                         "(pump.fun or pumpswap).")
+            return _fail("A trenches, scanner, gnat, pit, middy, rex "
+                         "or atom rule set needs at least one scan "
+                         "source (pump.fun or pumpswap).")
         for s in sources:
             if s not in RULE_SOURCES:
                 return _fail(f"Unknown scan source '{s}'.")
@@ -1558,10 +1814,11 @@ def validate_ruleset(raw, bot=None):
     top10 = raw.get("top10_rug")
     clean_top10 = None
     if top10 is not None:
-        if kind not in ("scanner", "trenches", "gnat", "pit", "middy"):
+        if kind not in ("scanner", "trenches", "gnat", "pit", "middy",
+                        "atom"):
             return _fail("The top-10 wallets watch is a memecoin rule — "
                          "it only applies to scanner, trenches, gnat, "
-                         "pit and middy bots.")
+                         "pit, middy and atom bots.")
         if not isinstance(top10, dict):
             return _fail("The top-10 wallets watch must be a set of "
                          "settings (drop %).")
@@ -1601,10 +1858,10 @@ def validate_ruleset(raw, bot=None):
     clean_filter = None
     if buy_filter is not None:
         if kind not in ("trenches", "scanner", "gnat", "pit", "middy",
-                        "rex"):
+                        "rex", "atom"):
             return _fail("The buy filter is a trenches/scanner/gnat/pit/"
-                         "middy/rex rule — it only applies to bots that "
-                         "scan the feed.")
+                         "middy/rex/atom rule — it only applies to bots "
+                         "that scan the feed.")
         if not isinstance(buy_filter, dict):
             return _fail("The buy filter must be a set of settings "
                          "(minimum 5-minute volume, buy dominance, "
@@ -1660,7 +1917,8 @@ def validate_ruleset(raw, bot=None):
             "max_market_cap_usd": float(max_mcap),
             "min_turnover_ratio": float(min_turnover),
         }
-    if kind in ("trenches", "scanner", "gnat", "pit", "middy", "rex") \
+    if kind in ("trenches", "scanner", "gnat", "pit", "middy",
+                    "rex", "atom") \
             and clean_filter is None:
         # Stored rules from before the filter existed load as the new
         # defaults on the next evaluation — the filter applies to the
@@ -1705,8 +1963,9 @@ def validate_ruleset(raw, bot=None):
     if kind == "pit" and clean_pit is None:
         return _fail("A pit rule set needs its 'pit' settings — every "
                      "pit threshold must be stated, never guessed.")
-    # Max hold (rex only): the 1-minute exit is the trade — a Rex
-    # rule set states it, never leaves it to a default.
+    # Max hold (rex and atom): Rex's 1-minute exit is the trade;
+    # Atom Agent's time stop is its dead-coin exit. Both rule
+    # sets state it, never leave it to a default.
     max_hold = raw.get("max_hold_seconds")
     if max_hold is not None:
         if not isinstance(max_hold, int) or isinstance(max_hold, bool) \
@@ -1716,9 +1975,14 @@ def validate_ruleset(raw, bot=None):
     if kind == "rex" and max_hold is None:
         return _fail("A rex rule set needs its max hold time — the "
                      "1-minute exit is the trade, never a guess.")
-    # Take-profit (rex only, James 2026-12-03): sell ALL at +13%
-    # from the buy price. A rex rule set states it, never leaves it
-    # to a default.
+    if kind == "atom" and max_hold is None:
+        return _fail("An atom rule set needs its max hold time — "
+                     "the time stop is the dead-coin exit, never "
+                     "a guess.")
+    # Take-profit (rex and atom): sell ALL at the target from
+    # the buy price (Rex +13%, James 2026-12-03; Atom Agent
+    # +39%, James 2026-12-11). Both rule sets state it, never
+    # leave it to a default.
     take_profit = raw.get("take_profit_pct")
     if take_profit is not None:
         if not _is_number(take_profit) or not 1 <= float(take_profit) <= 100:
@@ -1727,11 +1991,16 @@ def validate_ruleset(raw, bot=None):
     if kind == "rex" and take_profit is None:
         return _fail("A rex rule set needs its take-profit target — "
                      "sell ALL at +13% from the buy, never a guess.")
+    if kind == "atom" and take_profit is None:
+        return _fail("An atom rule set needs its take-profit "
+                     "target — sell ALL at +39% from the buy, "
+                     "never a guess.")
     cleaned = {
         "version": RULE_VERSION,
         "kind": kind,
         "scan_sources": list(sources)
-        if kind in ("trenches", "scanner", "gnat", "pit", "middy", "rex")
+        if kind in ("trenches", "scanner", "gnat", "pit", "middy",
+                    "rex", "atom")
         else [],
         "scan_interval_seconds": interval,
         "buy": {"metric": WINDOW_METRICS[window],
@@ -1745,7 +2014,8 @@ def validate_ruleset(raw, bot=None):
     }
     if kind == "scanner" or clean_top10 is not None:
         cleaned["top10_rug"] = clean_top10
-    if kind in ("trenches", "scanner", "gnat", "pit", "middy", "rex"):
+    if kind in ("trenches", "scanner", "gnat", "pit", "middy",
+                    "rex", "atom"):
         cleaned["buy_filter"] = clean_filter
     if kind == "pit":
         cleaned["pit"] = clean_pit
@@ -1826,6 +2096,13 @@ def summarize_rules(rules) -> str:
         lines.append(
             f"Scan {sources} every {rules['scan_interval_seconds']} "
             f"seconds for coins spiking 5% in a minute.")
+    elif rules["kind"] == "atom":
+        sources = " and ".join(rules["scan_sources"])
+        lines.append(
+            f"Scan {sources} every {rules['scan_interval_seconds']} "
+            f"seconds for fresh coins, verifying each one through "
+            f"fast filters first and a deep check on the few "
+            f"survivors — no coin is bought unverified.")
     else:
         lines.append(
             f"Watch your own coin list every "
@@ -1833,7 +2110,7 @@ def summarize_rules(rules) -> str:
     lines.append(
         f"Buy when a coin gains {buy['threshold_pct']}% in "
         f"{_window_words(buy['window_seconds'])}"
-        f"{' (strongest gainer wins)' if rules['kind'] in ('trenches', 'scanner', 'gnat', 'pit', 'middy', 'rex') else ''}"
+        f"{' (strongest gainer wins)' if rules['kind'] in ('trenches', 'scanner', 'gnat', 'pit', 'middy', 'rex', 'atom') else ''}"
         f"{' — the 3-minute gain is tracked from recorded prices, because the feed only gives 5-minute changes' if rules['kind'] in ('scanner', 'gnat') else ''}"
         f"{' — the 1-minute gain is tracked from recorded prices, because the feed only gives 5-minute changes' if rules['kind'] == 'rex' else ''}.")
     if rules["kind"] == "scanner":
@@ -1868,10 +2145,11 @@ def summarize_rules(rules) -> str:
             "Sell ladder: none in effect — take profit is the "
             "momentum-gated exit below; the +1000% rung is a "
             "backstop that never fires first.")
-    elif rules["kind"] == "rex":
-        # Rex prints its own ladder note below (the +1000% rung is
-        # a backstop, never the exit) — the generic line would
-        # present the backstop as the profit plan.
+    elif rules["kind"] in ("rex", "atom"):
+        # Rex and Atom Agent print their own ladder note below
+        # (the +1000% rung is a backstop, never the exit) — the
+        # generic line would present the backstop as the
+        # profit plan.
         pass
     elif rules["sell_ladder"]:
         ladder = "; ".join(
@@ -1882,10 +2160,12 @@ def summarize_rules(rules) -> str:
         lines.append(
             "Sell ladder: none — exits on the rug sense, trailing "
             "stop and stop loss only.")
-    if rules["kind"] != "pit":
+    if rules["kind"] not in ("pit", "atom"):
         # Pit has no trailing stop: its stop is measured from the
         # entry price, not from the peak — the pit lines below say
-        # so instead.
+        # so instead. Atom Agent's trailing protection arms only
+        # near take-profit — the atom lines below say so instead
+        # of the generic always-on trailing line.
         lines.append(
             f"Sell everything if the price falls "
             f"{rules['trailing_stop_pct']}% below the highest price since "
@@ -1977,6 +2257,31 @@ def summarize_rules(rules) -> str:
             "peak exits on the peak-decline rule. Cooldown: after "
             "a losing close, the same coin cannot be re-bought "
             "for 30 minutes.")
+    if rules["kind"] == "atom":
+        # The +1000% rung is the validator's required backstop,
+        # not the exit — the +39% sell-all below is the real
+        # take-profit. Say so plainly.
+        lines.append(
+            "Sell ladder: none in effect — sell ALL at +39% "
+            "profit (no ladder); the +1000% rung is a backstop "
+            "that never fires first.")
+        lines.append(
+            "Entry verification: stage 1 fast filters (socials "
+            "published, at least 25 buy transactions and buys at "
+            "least 1.5x sells in 5 minutes, pair at most "
+            "30 minutes old, not a copycat of an older or bigger "
+            "coin in the same scan), then a deep check on the "
+            "few survivors (filters re-verified, bonding curve "
+            "10-70% filled, metadata present, top-10 holders "
+            "under 15%). Anything unverifiable is never bought.")
+        lines.append(
+            "Exits: sell ALL at +39%, stop loss 10% from entry "
+            "(a trigger, not a guaranteed fill — a rug can gap "
+            "through it), time stop after 30 minutes without "
+            "reaching +5%, and trailing protection that arms "
+            "only once the peak reaches +25% (sell all on an 8% "
+            "pullback from the peak). Breaker: 3 losses in a "
+            "row stops the agent until you switch it back on.")
     rug = rules.get("rug_sell")
     if rug:
         window_words = _window_words(rug["window_seconds"])
@@ -2008,7 +2313,7 @@ def summarize_rules(rules) -> str:
             f"The proceeds stay in SOL.")
     buy_filter = rules.get("buy_filter")
     if buy_filter and rules["kind"] in ("trenches", "scanner", "gnat",
-                                        "pit", "middy"):
+                                        "pit", "middy", "atom"):
         mcap = buy_filter.get("min_market_cap_usd", 0.0)
         max_mcap = buy_filter.get("max_market_cap_usd", 0.0)
         turnover = buy_filter.get("min_turnover_ratio", 0.0) or 0.0

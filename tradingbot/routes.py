@@ -88,7 +88,10 @@ from .ledger import (bot_24h_pnl, bot_wl_summary, kind_wl_summary,
                      version_wl_summary)
 from .pit import (current_pit_version, ensure_pit_version_1_0,
                   pit_changelog, pit_version_rules)
-from .rules import (CLYDE_CATEGORY, CLYDE_PRESET_NAME,
+from .rules import (ATOM_BUY_SIZE_PCT, ATOM_CATEGORY,
+                    ATOM_MAX_OPEN_TRADES, ATOM_PRESET_NAME,
+                    ATOM_STOP_LOSS_PCT, CLYDE_CATEGORY,
+                    CLYDE_PRESET_NAME,
                     CLYDE_STOP_LOSS_PCT, GNAT_BUY_SIZE_PCT, GNAT_CATEGORY,
                     GNAT_PRESET_NAME, GNAT_STOP_LOSS_PCT,
                     MIDDY_BUY_SIZE_PCT, MIDDY_CATEGORY, MIDDY_PRESET_NAME,
@@ -101,7 +104,7 @@ from .rules import (CLYDE_CATEGORY, CLYDE_PRESET_NAME,
                     SCANNER_DISPLAY, SCANNER_PRESET_NAME,
                     TRENCHES_CATEGORY, TRENCHES_PRESET_NAME, clyde_ruleset,
                     gnat_ruleset, load_rules, middy_ruleset, pit_ruleset,
-                    preset_bots, rex_ruleset,
+                    atom_ruleset, preset_bots, rex_ruleset,
                     scanner_ruleset, summarize_rules, trenches_ruleset,
                     validate_ruleset)
 from .security import (decrypt_secret, encrypt_secret, hash_account_password,
@@ -110,7 +113,7 @@ from .security import (decrypt_secret, encrypt_secret, hash_account_password,
                        verify_turnstile, wipe_secret)
 from .wallet_keys import temporary_wallet_secret
 from .signals import signal_for_coin
-from .silent_loop import _open_position
+from .silent_loop import _open_position, clear_atom_breaker
 from .solana import (SolanaRpcClient, base58_encode,
                      build_signed_transfer, generate_keypair,
                      is_valid_address, lamports_to_sol,
@@ -6570,9 +6573,10 @@ def register_routes(app: Flask) -> None:
         except Exception:
             signing_tx_count = None
         # Preset bots for the Presets popup on Page 6 (v2 remake,
-        # James 2026-12-08): the popup lists all 7 presets in
+        # James 2026-12-08): the popup lists all 8 presets in
         # preset_bots() order — Clyde, Trenches, Scanner, Gnat,
-        # Pit Sweeper, Middy, Rex — each with its rules line (the
+        # Pit Sweeper, Middy, Rex, Atom Agent — each with its
+        # rules line (the
         # values its create route writes: strategy 'bold', buy
         # size, stop loss, max open) and the signed-in user's OWN
         # stats for that preset (wins / losses / win rate,
@@ -6607,6 +6611,9 @@ def register_routes(app: Flask) -> None:
                       MIDDY_STOP_LOSS_PCT, 2, "🎯"),
             "rex": ("bold", REX_BUY_SIZE_PCT,
                     int(REX_STOP_LOSS_PCT), 2, "⚡"),
+            "atom": ("bold", ATOM_BUY_SIZE_PCT,
+                     int(ATOM_STOP_LOSS_PCT), ATOM_MAX_OPEN_TRADES,
+                     "⚛️"),
         }
         for _p in presets:
             _strategy, _buy, _stop, _max, _icon = \
@@ -7101,6 +7108,59 @@ def register_routes(app: Flask) -> None:
               f"it only trades within its rules and limits.")
         return redirect(url_for("bot_detail", bot_id=cur.lastrowid))
 
+
+    @app.route("/bots/preset/atom", methods=["POST"])
+    @login_required
+    def bot_preset_atom():
+        """Create the Atom Agent preset bot (James, 2026-12-11).
+
+        PAPER ONLY — Atom Agent cannot be created in real mode
+        from the preset card, whatever the session mode is:
+        James ordered paper first, so the verified-entry
+        filters prove themselves on paper before any real
+        money. Silent off — James switches it on himself. One
+        per user in paper — if an Atom Agent bot already exists
+        in paper, go to it instead of making a duplicate. Buy
+        size 15% of balance, max 3 open, stop loss 10% on the
+        bot row, sell ALL at +39% (James's numbers). The stored
+        name carries the mode suffix (Atom Agentdemobot), never
+        shown.
+        """
+        _csrf_check()
+        user = _current_user(app)
+        db = _db(app)
+        # Paper only, by design — not the session mode.
+        bot_mode = "paper"
+        existing = db.execute(
+            "SELECT id FROM bots WHERE user_id = ? AND category = ? "
+            "AND name = ? AND mode = ?",
+            (user["id"], ATOM_CATEGORY,
+             suffixed_name(ATOM_PRESET_NAME, bot_mode),
+             bot_mode)).fetchone()
+        if existing:
+            flash("You already have an Atom Agent bot.")
+            return redirect(url_for("bot_detail", bot_id=existing["id"]))
+        token = new_token()
+        cur = db.execute(
+            "INSERT INTO bots (user_id, name, strategy, coins, "
+            "buy_size_pct, stop_loss_pct, mode, silent, max_open_trades, "
+            "api_token_hash, category, rules_json, platform) "
+            "VALUES (?, ?, 'bold', '[]', ?, ?, ?, 0, ?, ?, ?, ?, "
+            "'pump.fun')",
+            (user["id"], suffixed_name(ATOM_PRESET_NAME, bot_mode),
+             ATOM_BUY_SIZE_PCT,
+             ATOM_STOP_LOSS_PCT, bot_mode, ATOM_MAX_OPEN_TRADES,
+             hash_token(token), ATOM_CATEGORY,
+             json.dumps(atom_ruleset())))
+        db.commit()
+        _log(app, user["id"], "bot_create",
+             f"Created bot '{ATOM_PRESET_NAME}' (Atom Agent preset, "
+             f"{bot_mode}). Silent trading is off.", bot_mode)
+        flash(f"Created the {ATOM_PRESET_NAME} bot (Atom Agent preset, "
+              f"{bot_mode}). Turn silent trading on when you are ready — "
+              f"it only trades within its rules and limits.")
+        return redirect(url_for("bot_detail", bot_id=cur.lastrowid))
+
     @app.route("/bots/<int:bot_id>")
     @login_required
     def bot_detail(bot_id: int):
@@ -7294,6 +7354,12 @@ def register_routes(app: Flask) -> None:
                        "WHERE id = ? AND user_id = ?",
                        (want, _now(), bot_id, user["id"]))
             db.commit()
+            if want:
+                # Switching silent trading back ON is the user's
+                # acknowledgement that re-enables an Atom Agent
+                # bot stopped by its 3-loss breaker (James,
+                # 2026-12-11). No-op for other bot kinds.
+                clear_atom_breaker(db, bot_id)
             _log(app, user["id"],
                  "silent_on" if want else "silent_off",
                  f"Silent trading turned "

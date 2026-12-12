@@ -63,7 +63,12 @@ from .pnl import portfolio_totals, record_snapshot
 from .prices import get_prices
 from .pumpfun import (bonding_curve_pda, curve_progress_pct,
                       parse_bonding_curve)
-from .rules import (GNAT_BREAKEVEN_PLUS_PCT, GNAT_BUY_SIZE_PCT,
+from .rules import (ATOM_CURVE_MAX_PCT, ATOM_CURVE_MIN_PCT,
+                    ATOM_LOSS_STREAK_LIMIT, ATOM_MAX_AGE_MINUTES,
+                    ATOM_MIN_BUY_SELL_RATIO, ATOM_MIN_BUYS_5M,
+                    ATOM_MIN_SOCIAL_LINKS, ATOM_TIME_STOP_MAX_GAIN_PCT,
+                    ATOM_TRAIL_ARM_PCT, ATOM_TRAIL_PCT,
+                    GNAT_BREAKEVEN_PLUS_PCT, GNAT_BUY_SIZE_PCT,
                     GNAT_BUY_SIZE_SOL, GNAT_CURVE_MAX_PCT,
                     GNAT_CURVE_MIN_PCT, GNAT_EXHAUST_DROP_5M_PCT,
                     GNAT_EXHAUST_MIN_PEAK_PCT, GNAT_MAX_CONSEC_LOSSES,
@@ -1498,6 +1503,358 @@ def _gnat_entry_gates(db, cfg, entry: dict, rpc_factory,
     return True, ""
 
 
+# --- Atom Agent preset (2026-12-11): James's spec, honest-mapped --
+# Verified entry in two stages, sell ALL at +39%, stop -10%, 15%
+# size, max 3 open, 3-loss breaker until the user switches it
+# back on. Paper-first (the preset route forces paper). What the
+# data cannot enforce (dev history, bundled launches, socials
+# real-vs-fake, hype/news) is NOT faked here — see
+# rules.ATOM_NOTES for the honest map and the closest versions
+# these gates enforce.
+
+def _atom_hard_exit_reason(avg_price: float, peak_price: float,
+                           price: float,
+                           stop_loss_pct: float) -> str | None:
+    """Atom Agent's hard exits at `price`: the -10% stop from
+    entry (James's number, on the bot row) and the conservative
+    trailing protection (REMY DEFAULTS): it arms only once the
+    peak reaches +25% — near the +39% take-profit — then sells
+    ALL on an 8% pullback from the peak, so a run toward +39%
+    that dumps still pays something. Below +25% there is no
+    trailing exit. Pure — no DB, so the loop and the
+    tick-driven fast-exit thread share exactly this logic."""
+    if avg_price <= 0 or price <= 0:
+        return None
+    peak = max(float(peak_price), price)
+    if _lte(price, avg_price * (1.0 - float(stop_loss_pct) / 100.0)):
+        return "stop_loss"
+    peak_gain = (peak - avg_price) / avg_price * 100.0
+    if peak_gain >= ATOM_TRAIL_ARM_PCT and _lte(
+            price, peak * (1.0 - ATOM_TRAIL_PCT / 100.0)):
+        return (f"trailing stop: peak +{peak_gain:.1f}% then an "
+                f"{ATOM_TRAIL_PCT:.0f}% pullback — locking in the "
+                f"run before it dumps")
+    return None
+
+
+def _atom_time_stop_reason(opened_ts: float | None,
+                           avg_price: float, price: float,
+                           max_hold_seconds: float,
+                           now_ts: float) -> str | None:
+    """Atom Agent time stop (REMY DEFAULTS): held past
+    max_hold_seconds (30 minutes) without reaching +5% means
+    the coin went nowhere — sell ALL, dead money out. A coin
+    at or above +5% is working and is left to the take-profit
+    / trailing / stop exits. No recorded open time never
+    fires — missing data exits nothing. Pure — no DB."""
+    if opened_ts is None or avg_price <= 0 or price <= 0:
+        return None
+    if now_ts - opened_ts <= float(max_hold_seconds):
+        return None
+    gain = (price - avg_price) / avg_price * 100.0
+    if gain >= ATOM_TIME_STOP_MAX_GAIN_PCT:
+        return None
+    return (f"time stop: held {int(max_hold_seconds) // 60} "
+            f"minutes at {gain:+.1f}% without reaching "
+            f"+{ATOM_TIME_STOP_MAX_GAIN_PCT:.0f}% — the coin went "
+            f"nowhere, selling all")
+
+
+def _atom_stage1_gates(entry: dict, candidates: list,
+                       now_ts: float) -> tuple[bool, str]:
+    """Atom Agent stage 1 — fast filters on feed data only, all
+    must pass, fail-closed at every step. Runs on every fresh
+    launch; only survivors are recorded for the stage 2 deep
+    check, so the chain reads stay on a few coins.
+
+    1. Socials published: at least one social/website link in
+       the pair metadata (presence only — real-vs-fake is not
+       verifiable, see ATOM_NOTES).
+    2. Real buyers arriving (closest version): at least
+       ATOM_MIN_BUYS_5M buy transactions and buys at least
+       ATOM_MIN_BUY_SELL_RATIO x sells in the 5-minute bucket.
+       The feed has no unique-buyer count — txn counts stand
+       in, stated plainly.
+    3. Early with room to run: pair at most ATOM_MAX_AGE_MINUTES
+       old. Missing or future creation time fails closed.
+    4. Not a copycat (closest version): no other coin in the
+       same scan with the same symbol that is older or bigger.
+    Devnet watchlist mints skip the gate, exactly like Gnat's
+    and Middy's, so the devnet paper path still exercises the
+    engine."""
+    mint = entry.get("mint")
+    if not mint:
+        return False, "no mint to check"
+    if entry.get("devnet_watchlist"):
+        return True, ""
+    try:
+        social_links = int(entry.get("social_links") or 0)
+    except (TypeError, ValueError):
+        social_links = 0
+    if social_links < ATOM_MIN_SOCIAL_LINKS:
+        return False, ("atom socials: no published social or "
+                       "website link")
+    buys = entry.get("txns_m5_buys")
+    sells = entry.get("txns_m5_sells")
+    try:
+        buys = int(buys) if buys is not None else None
+        sells = int(sells) if sells is not None else None
+    except (TypeError, ValueError):
+        return False, "atom buy pressure: txn counts unreadable"
+    if buys is None or sells is None:
+        return False, "atom buy pressure: no 5-minute txn data"
+    if buys < ATOM_MIN_BUYS_5M:
+        return False, (f"atom buy pressure: {buys} buys in "
+                       f"5 minutes, need at least "
+                       f"{ATOM_MIN_BUYS_5M}")
+    if sells > 0 and buys / sells < ATOM_MIN_BUY_SELL_RATIO:
+        return False, (f"atom buy pressure: buy/sell ratio "
+                       f"{buys / sells:.1f}:1, need at least "
+                       f"{ATOM_MIN_BUY_SELL_RATIO}:1")
+    created = entry.get("pair_created_at")
+    try:
+        created_ms = float(created) if created is not None else None
+    except (TypeError, ValueError):
+        created_ms = None
+    if created_ms is None:
+        return False, "atom age: no pair creation time"
+    if created_ms < 1e12:
+        created_ms *= 1000.0
+    age_ms = now_ts * 1000.0 - created_ms
+    if age_ms < 0:
+        return False, "atom age: pair creation time is in the future"
+    if age_ms >= ATOM_MAX_AGE_MINUTES * 60_000:
+        return False, (
+            f"atom age: coin is {age_ms / 60_000:.1f} minutes old "
+            f"— older than {ATOM_MAX_AGE_MINUTES} minutes")
+    symbol = str(entry.get("symbol") or "").strip().lower()
+    if symbol:
+        mcap = entry.get("market_cap_usd")
+        try:
+            mcap = float(mcap) if mcap is not None else None
+        except (TypeError, ValueError):
+            mcap = None
+        for other in candidates or []:
+            if not other or other.get("mint") == mint:
+                continue
+            if str(other.get("symbol") or "").strip().lower()                     != symbol:
+                continue
+            other_created = other.get("pair_created_at")
+            try:
+                other_ms = (float(other_created)
+                            if other_created is not None else None)
+            except (TypeError, ValueError):
+                other_ms = None
+            if other_ms is not None and other_ms < 1e12:
+                other_ms *= 1000.0
+            other_mcap = other.get("market_cap_usd")
+            try:
+                other_mcap = (float(other_mcap)
+                              if other_mcap is not None else None)
+            except (TypeError, ValueError):
+                other_mcap = None
+            older = other_ms is not None and other_ms < created_ms
+            bigger = (other_mcap is not None and mcap is not None
+                      and other_mcap > mcap)
+            if older or bigger:
+                return False, (
+                    f"atom copycat: symbol {entry.get('symbol')} "
+                    f"matches an older or bigger coin in the same "
+                    f"scan — copycats dump")
+    return True, ""
+
+
+def _atom_deep_check(db, cfg, entry: dict, candidates: list,
+                     now_ts: float, rpc_factory,
+                     rpc_cache: dict) -> tuple[bool, str]:
+    """Atom Agent stage 2 — the deep check, run only on the few
+    coins that passed stage 1 on an earlier scan and are still
+    passing now. Fail-closed at every step:
+
+    1. Stage 1 re-verified at buy time (never chase: a coin
+       whose flow died or aged out during verification is
+       skipped).
+    2. Bonding curve 10-70% filled, read on-chain — proven
+       but early. A completed curve (graduated) is past the
+       entry band; an unreadable curve is never bought.
+    3. Metadata URI present on the on-chain Metaplex account.
+    The top-10 concentration / mint / freeze / metadata scam
+    gate runs right after this in the buy loop, at Atom
+    Agent's stricter 15% cap. Dev history and socials
+    real-vs-fake have no data source and are NOT checked here
+    — see ATOM_NOTES, never faked. Devnet watchlist mints
+    skip, like the other presets' gates."""
+    mint = entry.get("mint")
+    if not mint:
+        return False, "no mint to check"
+    if entry.get("devnet_watchlist"):
+        return True, ""
+    ok, why = _atom_stage1_gates(entry, candidates, now_ts)
+    if not ok:
+        return False, f"atom deep check: {why}"
+    try:
+        client = _top10_client_for_mint(cfg, mint, rpc_factory,
+                                        rpc_cache)
+    except Exception:
+        return False, "atom deep check: RPC unavailable"
+    try:
+        curve_addr, _ = bonding_curve_pda(mint)
+        curve_account = client.get_account_info(curve_addr)
+    except Exception:
+        return False, "atom deep check: could not read bonding curve"
+    try:
+        curve = parse_bonding_curve(
+            curve_account.get("data") if curve_account else None)
+    except Exception:
+        return False, "atom deep check: bonding curve unreadable"
+    if curve.get("complete"):
+        return False, ("atom deep check: coin already graduated "
+                       "— past the entry band, never chase")
+    progress = curve_progress_pct(curve)
+    if progress is None:
+        return False, "atom deep check: bonding curve unreadable"
+    if progress < ATOM_CURVE_MIN_PCT or progress > ATOM_CURVE_MAX_PCT:
+        return False, (
+            f"atom deep check: curve {progress:.1f}% filled, "
+            f"outside the {ATOM_CURVE_MIN_PCT:.0f}-"
+            f"{ATOM_CURVE_MAX_PCT:.0f}% band")
+    try:
+        account = client.get_account_info(metadata_pda(mint))
+    except Exception:
+        return False, ("atom deep check: could not read metadata "
+                       "account")
+    meta = parse_metadata_account(
+        account.get("data") if account else None)
+    if not meta or not meta.get("uri"):
+        return False, "atom deep check: no valid metadata URI"
+    return True, ""
+
+
+def _atom_loss_streak(db, bot_id: int) -> tuple[int, int]:
+    """(streak, latest_loss_ledger_id) for an Atom Agent bot,
+    from the trade ledger — the truth. A loss is a closed sell
+    with negative P&L (win = 0); a winning close (win = 1)
+    resets the streak; a breakeven or unknown-P&L close
+    (win NULL) neither counts nor resets. A ledger failure
+    returns (0, 0) — the breaker does not trip on a guess."""
+    try:
+        rows = db.execute(
+            "SELECT id, win FROM trade_ledger WHERE bot_id = ? "
+            "AND side = 'sell' ORDER BY id DESC LIMIT 50",
+            (bot_id,)).fetchall()
+    except Exception:
+        return 0, 0
+    streak = 0
+    latest_loss_id = 0
+    for r in rows:
+        if r["win"] == 1:
+            break
+        if r["win"] == 0:
+            streak += 1
+            if not latest_loss_id:
+                latest_loss_id = int(r["id"])
+    return streak, latest_loss_id
+
+
+def _atom_breaker_state(db, bot_id: int):
+    try:
+        return db.execute(
+            "SELECT tripped_at, ack_ledger_id FROM "
+            "atom_breaker_state WHERE bot_id = ?",
+            (bot_id,)).fetchone()
+    except Exception:
+        return None
+
+
+def clear_atom_breaker(db, bot_id: int) -> None:
+    """The user switched silent trading back ON — that is the
+    acknowledgement that re-enables an Atom Agent bot after
+    the 3-loss breaker. The acknowledged streak never
+    re-trips; one more loss after the switch-on stops the
+    agent again. Called from the silent confirm flow.
+    Never raises."""
+    try:
+        _streak, latest_loss_id = _atom_loss_streak(db, bot_id)
+        db.execute(
+            "INSERT INTO atom_breaker_state "
+            "(bot_id, tripped_at, ack_ledger_id) VALUES (?, NULL, ?) "
+            "ON CONFLICT(bot_id) DO UPDATE SET tripped_at = NULL, "
+            "ack_ledger_id = MAX(ack_ledger_id, excluded.ack_ledger_id)",
+            (bot_id, latest_loss_id))
+        db.commit()
+    except Exception:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+
+
+def _atom_breaker_halt(db, bot) -> tuple[bool, str]:
+    """Atom Agent breaker (James, 2026-12-11): 3 losses in a
+    row stops the agent until the user switches it back on.
+    Checked after the position exits, before any buy:
+
+    * Trips when the ledger streak reaches the limit on a loss
+      the user has not acknowledged. New buys stop at once;
+      open positions keep their exits — a stopped bot never
+      strands a position without its stop loss.
+    * As soon as the bot is flat (no open positions) it
+      switches itself OFF (silent = 0), so the card shows Off
+      and only the user's switch-on re-enables it.
+    * While tripped and still holding, buys stay blocked and
+      exits keep running; the switch-off lands on the first
+      flat pass.
+    Returns (halted, reason)."""
+    state = _atom_breaker_state(db, bot["id"])
+    tripped_at = state["tripped_at"] if state else None
+    ack_id = int(state["ack_ledger_id"]) if state else 0
+    streak, latest_loss_id = _atom_loss_streak(db, bot["id"])
+    if not tripped_at and streak >= ATOM_LOSS_STREAK_LIMIT             and latest_loss_id > ack_id:
+        tripped_at = _now()
+        try:
+            db.execute(
+                "INSERT INTO atom_breaker_state "
+                "(bot_id, tripped_at, ack_ledger_id) "
+                "VALUES (?, ?, ?) "
+                "ON CONFLICT(bot_id) DO UPDATE SET "
+                "tripped_at = excluded.tripped_at",
+                (bot["id"], tripped_at, ack_id))
+            db.commit()
+        except Exception:
+            try:
+                db.rollback()
+            except Exception:
+                pass
+        _log(db, bot["user_id"], "silent_breaker",
+             f"Silent bot '{bot['name']}': atom breaker — "
+             f"{streak} losses in a row. The agent stops here: "
+             f"no new buys, open positions keep their exits, "
+             f"and it switches itself off when flat. Switch "
+             f"silent trading back on to re-enable it.",
+             bot["mode"])
+    if not tripped_at:
+        return False, ""
+    if not _positions(db, bot["id"]):
+        try:
+            db.execute(
+                "UPDATE bots SET silent = 0, updated_at = ? "
+                "WHERE id = ?", (_now(), bot["id"]))
+            db.commit()
+        except Exception:
+            try:
+                db.rollback()
+            except Exception:
+                pass
+        _log(db, bot["user_id"], "silent_breaker",
+             f"Silent bot '{bot['name']}': atom breaker — flat "
+             f"after {ATOM_LOSS_STREAK_LIMIT} losses in a row, "
+             f"switched itself OFF. Switch silent trading back "
+             f"on to re-enable it.", bot["mode"])
+    return True, (
+        f"atom breaker: {ATOM_LOSS_STREAK_LIMIT} losses in a "
+        f"row — stopped until you switch it back on")
+
+
 def default_real_executor(bot, user_id: int, coin: str, side: str,
                          amount: float, price: float, db, cfg,
                          decision_price_age_seconds=None,
@@ -2545,7 +2902,8 @@ def _rug_reason(rug: dict, kind: str, coin: str, price: float,
     triggers on that fall, never on a faked "dev sold" signal.
     """
     drop_5m = float(rug["drop_5m_pct"])
-    if kind in ("trenches", "scanner", "gnat", "pit", "middy", "rex") \
+    if kind in ("trenches", "scanner", "gnat", "pit", "middy",
+                    "rex", "atom") \
             and price_map:
         entry = price_map.get(coin) or {}
         change_5m = entry.get("change_5m_pct")
@@ -2604,7 +2962,8 @@ def _evaluate_rules_bot(db: sqlite3.Connection, cfg: Config, bot, rules,
     db.commit()
 
     kind = rules["kind"]
-    if kind in ("trenches", "scanner", "gnat", "pit", "middy", "rex"):
+    if kind in ("trenches", "scanner", "gnat", "pit", "middy",
+                    "rex", "atom"):
         if not trenches_data or trenches_data.get("error"):
             why = (trenches_data or {}).get("error") or "feed unavailable"
             feed_name = ("scanner" if kind == "scanner"
@@ -2612,7 +2971,9 @@ def _evaluate_rules_bot(db: sqlite3.Connection, cfg: Config, bot, rules,
                                else ("pit" if kind == "pit"
                                      else ("middy" if kind == "middy"
                                            else ("rex" if kind == "rex"
-                                                 else "trenches")))))
+                                                 else ("atom"
+                                                       if kind == "atom"
+                                                       else "trenches"))))))
             _log(db, bot["user_id"], "silent_skip",
                  f"Silent bot '{bot['name']}': {feed_name} feed "
                  f"unavailable — {why[:80]}. No trades this scan.",
@@ -2629,7 +2990,8 @@ def _evaluate_rules_bot(db: sqlite3.Connection, cfg: Config, bot, rules,
                                     rpc_factory)
 
     def _price_for(coin: str):
-        if kind in ("trenches", "scanner", "gnat", "pit", "middy", "rex"):
+        if kind in ("trenches", "scanner", "gnat", "pit", "middy",
+                    "rex", "atom"):
             entry = price_map.get(coin)
             return entry["price_usd"] if entry else None
         entry = (price_map or {}).get(coin)
@@ -2684,7 +3046,8 @@ def _evaluate_rules_bot(db: sqlite3.Connection, cfg: Config, bot, rules,
     # coin cannot show a 5-minute gain until the loop has watched
     # it for ~5 minutes, and a 6-hour / 24-hour buy metric has no
     # marks to read at all, so it never fires.
-    if kind in ("trenches", "scanner", "gnat", "pit", "middy", "rex"):
+    if kind in ("trenches", "scanner", "gnat", "pit", "middy",
+                    "rex", "atom"):
         _candidates = list(
             (trenches_data or {}).get("candidates") or [])
         _held_coins = [coin for coin in _positions(db, bot["id"])]
@@ -2776,7 +3139,8 @@ def _evaluate_rules_bot(db: sqlite3.Connection, cfg: Config, bot, rules,
         # skipped for this scan — logged once per bot, never faked,
         # and the other exits still apply.
         top10 = rules.get("top10_rug")
-        if kind in ("scanner", "trenches", "gnat", "pit", "middy") and top10:
+        if kind in ("scanner", "trenches", "gnat", "pit", "middy",
+                    "atom") and top10:
             try:
                 top10_client = _top10_client_for_mint(
                     cfg, coin, rpc_factory, rpc_cache)
@@ -2842,6 +3206,9 @@ def _evaluate_rules_bot(db: sqlite3.Connection, cfg: Config, bot, rules,
                 float(pit_settings["breakeven_trigger_pct"]))
         elif kind == "middy":
             hard = _middy_hard_exit_reason(avg_price, peak, price)
+        elif kind == "atom":
+            hard = _atom_hard_exit_reason(avg_price, peak, price,
+                                          stop_loss_pct)
         else:
             hard = _hard_exit_reason(stop_loss_pct, trailing_pct, kind,
                                      avg_price, peak, price)
@@ -3064,6 +3431,38 @@ def _evaluate_rules_bot(db: sqlite3.Connection, cfg: Config, bot, rules,
                     rpc_factory, real_executor, actions,
                     feed=feed, prices_data=prices_data)
                 continue
+        # Atom Agent take-profit + time stop (atom only, James
+        # 2026-12-11): sell ALL at +39% (no ladder), and the
+        # dead-coin time stop — held past max_hold_seconds
+        # without reaching +5% sells ALL. They run after the
+        # ladder so the +1000% backstop rung still pays out
+        # first on the one path where it can fire; the position
+        # is re-read before firing. Whichever fires first —
+        # rug sell, top-10 watch, stop, trailing, take-profit,
+        # time stop — sells the whole position.
+        if kind == "atom":
+            if _positions(db, bot["id"]).get(coin) is None:
+                continue
+            tp_pct = rules.get("take_profit_pct")
+            tp = (_rex_take_profit_reason(avg_price, tp_pct, price)
+                  if tp_pct is not None else None)
+            if tp:
+                _sell_position(db, cfg, bot, coin, price, tp,
+                               rpc_factory, real_executor, actions,
+                               feed=feed, prices_data=prices_data)
+                continue
+            opened_at = (pos["opened_at"]
+                         if "opened_at" in pos.keys() else None)
+            opened_ts = (_parse_scan_time(opened_at)
+                         if opened_at else None)
+            time_stop = _atom_time_stop_reason(
+                opened_ts, avg_price, price,
+                float(rules["max_hold_seconds"]), now_ts)
+            if time_stop:
+                _sell_position(db, cfg, bot, coin, price, time_stop,
+                               rpc_factory, real_executor, actions,
+                               feed=feed, prices_data=prices_data)
+                continue
         # Signal-death exit (scanner only): the position is held
         # only while the signal keeps coming. When the 5-minute
         # gain, the volume edge and the buyer edge are ALL gone,
@@ -3224,6 +3623,18 @@ def _evaluate_rules_bot(db: sqlite3.Connection, cfg: Config, bot, rules,
                      bot["mode"])
             actions.append({"action": "skip", "coin": "",
                             "reason": reason})
+            return actions
+
+    # Atom Agent breaker (atom only, James 2026-12-11): 3 losses
+    # in a row stops the agent until the user switches it back
+    # on. The position exits above already ran — open positions
+    # keep their exits while stopped, and the bot switches
+    # itself OFF on the first flat pass.
+    if kind == "atom":
+        halted, halt_reason = _atom_breaker_halt(db, bot)
+        if halted:
+            actions.append({"action": "skip", "coin": "",
+                            "reason": halt_reason})
             return actions
 
     # 2. Buys: strongest qualifying gainer, at most max_new per scan.
@@ -3506,6 +3917,75 @@ def _evaluate_rules_bot(db: sqlite3.Connection, cfg: Config, bot, rules,
                 continue
             ranked.append((change, entry))
         ranked.sort(key=lambda item: item[0], reverse=True)
+    elif kind == "atom":
+        # Atom Agent ranks by the 5-minute gain from the loop's
+        # own price marks (recorded + filled in above), but the
+        # gain is only the aliveness floor — entry is
+        # verification-led. Stage 1 fast filters screen every
+        # fresh launch; only survivors are recorded, and on a
+        # later scan the recorded few get the stage 2 deep
+        # check (stage 1 re-verified + curve band + metadata)
+        # before any buy. A one-scan coin never buys, and a
+        # coin that pumped past the curve band during
+        # verification is skipped — never chase. The four-part
+        # momentum gate is NOT applied: it needs a positive
+        # 1-hour trend, and a coin inside Atom Agent's
+        # 30-minute age window cannot have an hour of marks —
+        # the gate would block every entry the bot exists to
+        # catch. The buy filter and the atom gates are the
+        # flow proof instead.
+        threshold = float(rules["buy"]["threshold_pct"])
+        held = set(_positions(db, bot["id"]))
+        candidates = trenches_data["candidates"]
+        for entry in candidates:
+            change = entry.get("change_5m_pct")
+            try:
+                change = float(change) if change is not None else None
+            except (TypeError, ValueError):
+                change = None
+            if change is None or change < threshold:
+                continue
+            if entry["mint"] in held:
+                continue
+            ok, why = passes_buy_filter(
+                entry, rules.get("buy_filter"), change,
+                devnet_watchlist_active=(cfg.network == "devnet"))
+            if not ok:
+                filtered.append((change, entry, why))
+                continue
+            # Stage 1 fast filters (feed data only).
+            ok, why = _atom_stage1_gates(entry, candidates, now_ts)
+            if not ok:
+                filtered.append((change, entry, why))
+                continue
+            # Never rebuy / no averaging down: one buy per coin
+            # per bot copy, ever — a coin this bot already
+            # bought is done, win or lose.
+            if _middy_already_bought(db, bot["id"], entry["mint"]):
+                filtered.append(
+                    (change, entry,
+                     "never rebuy: this bot already bought this "
+                     "coin once — done, move on"))
+                continue
+            # Verification across scans: first pass records the
+            # stage-1 survivor; only a later scan deep-checks
+            # and buys it. Deep checks stay on a few coins.
+            if not _signal_confirmed(db, bot["id"], entry["mint"],
+                                     change, now_ts, interval):
+                filtered.append(
+                    (change, entry,
+                     "atom verification: stage 1 passed — deep "
+                     "check on a later scan before any buy"))
+                continue
+            # Stage 2 deep check on the recorded survivor.
+            ok, why = _atom_deep_check(
+                db, cfg, entry, candidates, now_ts, rpc_factory,
+                rpc_cache)
+            if not ok:
+                filtered.append((change, entry, why))
+                continue
+            ranked.append((change, entry))
+        ranked.sort(key=lambda item: item[0], reverse=True)
     elif kind == "trenches":
         threshold = float(rules["buy"]["threshold_pct"])
         change_key = _BUY_METRIC_TO_CHANGE_KEY[rules["buy"]["metric"]]
@@ -3529,7 +4009,8 @@ def _evaluate_rules_bot(db: sqlite3.Connection, cfg: Config, bot, rules,
                 continue
             ranked.append((float(change), entry))
         ranked.sort(key=lambda item: item[0], reverse=True)
-    if kind in ("trenches", "scanner", "gnat", "pit", "middy", "rex"):
+    if kind in ("trenches", "scanner", "gnat", "pit", "middy",
+                    "rex", "atom"):
         if not ranked and filtered:
             # Every threshold-passing candidate failed the filter —
             # say so once, naming the strongest rejected coin.
@@ -3554,7 +4035,8 @@ def _evaluate_rules_bot(db: sqlite3.Connection, cfg: Config, bot, rules,
                                 "reason": "max open trades reached"})
                 max_open_hit = True
                 break
-            if kind in ("scanner", "gnat", "pit", "middy", "rex"):
+            if kind in ("scanner", "gnat", "pit", "middy", "rex",
+                        "atom"):
                 # Re-buy cooldown: a coin closed at a loss is not
                 # bought again for 30 minutes (5 minutes for Middy).
                 blocked_until = _cooldown_until(
@@ -3584,7 +4066,8 @@ def _evaluate_rules_bot(db: sqlite3.Connection, cfg: Config, bot, rules,
                 "sells_5m": entry.get("txns_m5_sells"),
                 "regime": detect_regime(entry, rules.get("regime")),
             }
-            if kind in ("scanner", "gnat", "pit", "middy", "rex"):
+            if kind in ("scanner", "gnat", "pit", "middy", "rex",
+                        "atom"):
                 # The signal features for the signal-outcome log:
                 # the triggering gain, the 5-minute volume ratio
                 # vs the hourly pace, the buyer ratio, and the
@@ -3611,7 +4094,8 @@ def _evaluate_rules_bot(db: sqlite3.Connection, cfg: Config, bot, rules,
                 signals["gain_pct"] = float(_change)
                 signals["gain_window"] = ("1m" if kind == "rex"
                                           else "5m"
-                                          if kind in ("pit", "middy")
+                                          if kind in ("pit", "middy",
+                                                      "atom")
                                           else "3m")
                 signals["volume_ratio"] = volume_ratio
                 signals["buyer_ratio"] = buyer_ratio
@@ -3895,7 +4379,7 @@ def top10_watch_once(db: sqlite3.Connection, cfg: Config,
         if rules is None or error is not None:
             continue
         if rules["kind"] not in ("scanner", "trenches", "gnat", "pit",
-                                 "middy"):
+                                 "middy", "atom"):
             continue
         top10 = rules.get("top10_rug")
         if not top10:
@@ -4072,7 +4556,7 @@ def _fast_exit_once(db, cfg, feed, rpc_factory=None,
             if rules is None or error is not None:
                 continue
             if rules["kind"] not in ("scanner", "signals", "gnat", "pit",
-                                     "middy"):
+                                     "middy", "atom"):
                 continue
             pos = _positions(db, bot["id"]).get(mint)
             if not pos:
@@ -4099,6 +4583,10 @@ def _fast_exit_once(db, cfg, feed, rpc_factory=None,
                     float(pit_settings["breakeven_trigger_pct"]))
             elif rules["kind"] == "middy":
                 hard = _middy_hard_exit_reason(avg_price, peak, price)
+            elif rules["kind"] == "atom":
+                hard = _atom_hard_exit_reason(
+                    avg_price, peak, price,
+                    float(bot["stop_loss_pct"]))
             else:
                 hard = _hard_exit_reason(float(bot["stop_loss_pct"]),
                                          float(rules["trailing_stop_pct"]),
@@ -4202,7 +4690,7 @@ def run_once(db: sqlite3.Connection, cfg: Config, price_fetcher=None,
         rules, err = load_rules(bot)
         if rules is not None and rules["kind"] in ("trenches", "scanner",
                                                   "gnat", "pit", "middy",
-                                                  "rex"):
+                                                  "rex", "atom"):
             needs_trenches = True
             break
     if needs_trenches:

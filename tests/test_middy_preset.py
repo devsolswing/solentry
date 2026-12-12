@@ -469,14 +469,17 @@ class TestMiddyRuleset(MiddyBase):
             cleaned["buy_filter"]["min_market_cap_usd"], 12000.0)
 
     def test_preset_list_ends_with_rex(self):
-        # Rex joined last (2026-12-03); Middy is now second-to-last.
+        # Atom Agent joined last (2026-12-11); Rex is now
+        # second-to-last, Middy third-to-last.
         presets = preset_bots()
-        self.assertEqual(presets[-1]["key"], "rex")
-        self.assertEqual(presets[-1]["category"], REX_CATEGORY)
-        self.assertEqual(presets[-1]["endpoint"], "bot_preset_rex")
-        self.assertEqual(presets[-2]["key"], "middy")
-        self.assertEqual(presets[-2]["category"], MIDDY_CATEGORY)
-        self.assertEqual(presets[-2]["endpoint"], "bot_preset_middy")
+        self.assertEqual(presets[-1]["key"], "atom")
+        self.assertEqual(presets[-1]["endpoint"], "bot_preset_atom")
+        self.assertEqual(presets[-2]["key"], "rex")
+        self.assertEqual(presets[-2]["category"], REX_CATEGORY)
+        self.assertEqual(presets[-2]["endpoint"], "bot_preset_rex")
+        self.assertEqual(presets[-3]["key"], "middy")
+        self.assertEqual(presets[-3]["category"], MIDDY_CATEGORY)
+        self.assertEqual(presets[-3]["endpoint"], "bot_preset_middy")
 
     def test_summary_is_honest_about_the_backstop(self):
         summary = summarize_rules(middy_ruleset())
