@@ -1031,9 +1031,12 @@ def _review_bot(db, bot, enc_key: bytes):
 def purge_bot_data(db, bot_id: int, user_id: int) -> None:
     """Delete builderBot's stored data for a deleted bot: its
     adjustment log and its trade-ledger rows. Called from the shared
-    bot-delete helper."""
-    db.execute("DELETE FROM builderbot_adjustments WHERE bot_id = ?",
-               (bot_id,))
-    db.execute("DELETE FROM trade_ledger WHERE bot_id = ?",
-               (bot_id,))
-    db.commit()
+    bot-delete helper, which owns the transaction — no commit here,
+    so a failure later in the delete rolls these rows back too
+    instead of half-deleting the bot."""
+    db.execute("DELETE FROM builderbot_adjustments "
+               "WHERE bot_id = ? AND user_id = ?",
+               (bot_id, user_id))
+    db.execute("DELETE FROM trade_ledger "
+               "WHERE bot_id = ? AND user_id = ?",
+               (bot_id, user_id))

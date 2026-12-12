@@ -193,6 +193,116 @@ class TestDeleteBotWithUncoveredRows(DeleteBotBase):
             self.assertEqual(self._count(table, bot_id), 0)
 
 
+class TestDeleteBotWithEveryReferencingRow(DeleteBotBase):
+    """2026-12-11 recurrence: the Atom Agent build added
+    atom_breaker_state with FOREIGN KEY (bot_id) REFERENCES
+    bots (id), but _delete_bot never cleared it — deleting the
+    Atom bot (bot 32) 500'd five times on the live app. This is
+    the third time a new bot-owned table broke delete (scanner
+    marks 2026-11-09, five tables 2026-11-26, atom breaker
+    2026-12-11), so the test enumerates EVERY table whose
+    foreign keys reference bots from the live schema and fails
+    if the seed list and the schema ever drift apart again: a
+    new bot-owned table must be added here AND to _delete_bot.
+    """
+
+    # One seed row per referencing table. trade_fees is the one
+    # designed exception: its rows are history, detached
+    # (bot_id NULL) rather than deleted.
+    def _seed_every_referencing_row(self, bot_id):
+        seeds = {
+            "bot_positions":
+                "INSERT INTO bot_positions (user_id, bot_id, coin_id, "
+                "amount, avg_price, mode) VALUES "
+                f"({self.user_id}, {bot_id}, 'SOL', 1.0, 100.0, 'paper')",
+            "bot_proposals":
+                "INSERT INTO bot_proposals (user_id, bot_id, kind, "
+                "coin_id, side, detail) VALUES "
+                f"({self.user_id}, {bot_id}, 'trade', 'SOL', 'buy', 't')",
+            "scanner_marks":
+                "INSERT INTO scanner_marks (bot_id, mint, price_usd, "
+                f"recorded_at) VALUES ({bot_id}, 'MINTA', 0.01, "
+                "datetime('now'))",
+            "scanner_top10":
+                "INSERT INTO scanner_top10 (bot_id, mint, top10_total, "
+                f"recorded_at) VALUES ({bot_id}, 'MINTA', 1000000, "
+                "datetime('now'))",
+            "scanner_signal_confirmations":
+                "INSERT INTO scanner_signal_confirmations (bot_id, "
+                f"mint, first_seen_at) VALUES ({bot_id}, 'MINTA', "
+                "datetime('now'))",
+            "bot_buy_cooldowns":
+                "INSERT INTO bot_buy_cooldowns (bot_id, mint, "
+                f"blocked_until) VALUES ({bot_id}, 'MINTA', "
+                "datetime('now'))",
+            "atom_breaker_state":
+                "INSERT INTO atom_breaker_state (bot_id, tripped_at, "
+                f"ack_ledger_id) VALUES ({bot_id}, datetime('now'), 0)",
+            "bot_signal_log":
+                "INSERT INTO bot_signal_log (bot_id, mint, entered_at) "
+                f"VALUES ({bot_id}, 'MINTA', datetime('now'))",
+            "trade_ledger":
+                "INSERT INTO trade_ledger (trade_id, user_id, bot_id, "
+                "coin, side, amount, price, total_usd, created_at) "
+                f"VALUES ('t-delete-1', {self.user_id}, {bot_id}, "
+                "'SOL', 'buy', 1.0, 100.0, 100.0, datetime('now'))",
+            "trade_fees":
+                "INSERT INTO trade_fees (user_id, bot_id, coin, side) "
+                f"VALUES ({self.user_id}, {bot_id}, 'SOL', 'buy')",
+            "builderbot_adjustments":
+                "INSERT INTO builderbot_adjustments (bot_id, user_id, "
+                "field, old_value, new_value, reason, created_at) "
+                f"VALUES ({bot_id}, {self.user_id}, 'stop_loss_pct', "
+                "7.0, 5.0, 'test', datetime('now'))",
+            "sell_claims":
+                "INSERT INTO sell_claims (user_id, bot_id, coin_id, "
+                f"amount) VALUES ({self.user_id}, {bot_id}, 'MINTA', 1.0)",
+            "pit_watchlist":
+                "INSERT INTO pit_watchlist (bot_id, mint) VALUES "
+                f"({bot_id}, 'MINTA')",
+        }
+        referencing = set()
+        tables = [r["name"] for r in self.db.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'")]
+        for table in tables:
+            for fk in self.db.execute(
+                    f"PRAGMA foreign_key_list({table})"):
+                if fk["table"] == "bots":
+                    referencing.add(table)
+        self.assertEqual(
+            set(seeds), referencing,
+            "schema tables referencing bots(id) drifted from this "
+            "test's seed list — add the new table here and clear "
+            "it in _delete_bot")
+        for sql in seeds.values():
+            self.db.execute(sql)
+        self.db.commit()
+        return referencing
+
+    def test_delete_bot_with_rows_in_every_referencing_table(self):
+        bot_id = self._create_scanner()
+        referencing = self._seed_every_referencing_row(bot_id)
+        resp = self._delete(bot_id)
+        self.assertEqual(resp.status_code, 302)
+        self.assertIsNone(self.db.execute(
+            "SELECT id FROM bots WHERE id = ?", (bot_id,)).fetchone())
+        for table in referencing:
+            self.assertEqual(self._count(table, bot_id), 0, table)
+        # trade_fees history survives, detached from the bot.
+        fee = self.db.execute(
+            "SELECT bot_id FROM trade_fees WHERE user_id = ?",
+            (self.user_id,)).fetchone()
+        self.assertIsNotNone(fee)
+        self.assertIsNone(fee["bot_id"])
+
+    def test_delete_bot_with_no_child_rows(self):
+        bot_id = self._create_scanner()
+        resp = self._delete(bot_id)
+        self.assertEqual(resp.status_code, 302)
+        self.assertIsNone(self.db.execute(
+            "SELECT id FROM bots WHERE id = ?", (bot_id,)).fetchone())
+
+
 class TestAssistantDeleteScannerBot(DeleteBotBase):
     def _ask(self, message):
         token = csrf(self.client, "/bots")

@@ -7425,10 +7425,24 @@ def register_routes(app: Flask) -> None:
         builderbot_adjustments + trade_ledger, trade_fees is
         detached (SET NULL, history kept), and the rest —
         scanner_marks, scanner_top10, scanner_signal_confirmations,
-        bot_buy_cooldowns, bot_signal_log, sell_claims,
-        pit_watchlist, bot_proposals, bot_positions — is deleted
-        here, before the bot row.
+        bot_buy_cooldowns, atom_breaker_state, bot_signal_log,
+        sell_claims, pit_watchlist, bot_proposals, bot_positions —
+        is deleted here, before the bot row. The whole delete is
+        one transaction: the caller commits, and any failure rolls
+        back instead of half-deleting (purge_bot_data used to
+        commit mid-delete, so a later foreign-key failure left
+        the ledger/adjustment rows gone and the bot still there).
+        tests/test_delete_bot.py enumerates every schema table
+        referencing bots(id) so a new bot-owned table cannot
+        silently break delete a fourth time.
         """
+        try:
+            _delete_bot_rows(db, user_id, bot_id)
+        except Exception:
+            db.rollback()
+            raise
+
+    def _delete_bot_rows(db, user_id: int, bot_id: int) -> None:
         builderbot_mod.purge_bot_data(db, bot_id, user_id)
         db.execute("DELETE FROM scanner_marks WHERE bot_id = ?",
                    (bot_id,))
@@ -7444,6 +7458,13 @@ def register_routes(app: Flask) -> None:
         db.execute("DELETE FROM scanner_signal_confirmations WHERE bot_id = ?",
                    (bot_id,))
         db.execute("DELETE FROM bot_buy_cooldowns WHERE bot_id = ?",
+                   (bot_id,))
+        # 2026-12-11: third recurrence — the Atom Agent build added
+        # atom_breaker_state with the same foreign key and never
+        # cleaned it, so deleting the Atom bot (bot 32, breaker
+        # row written when silent was switched on) 500'd five
+        # times on the live app.
+        db.execute("DELETE FROM atom_breaker_state WHERE bot_id = ?",
                    (bot_id,))
         db.execute("DELETE FROM bot_signal_log WHERE bot_id = ?",
                    (bot_id,))
