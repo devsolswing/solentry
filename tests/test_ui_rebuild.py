@@ -264,7 +264,7 @@ class TestHomePage(UiBase):
         self.assertIn("HOLDINGS", html)
         self.assertIn("holdings-panel", html)
         self.assertIn("Support ID", html)
-        self.assertIn("$100.00 CAD", html)
+        self.assertIn("$100.00 USD", html)
         self.assertIn('data-live-cash="100.0"', html)
         self.assertIn("Trenches", html)
         self.assertIn('href="/trenches"', html)
@@ -615,7 +615,7 @@ class TestWalletDetails(UiBase):
     def test_home_keeps_flag_but_not_wallet_sections(self):
         self._choose_mode("devnet")
         html = self._html("/wallet")
-        self.assertIn("🇨🇦", html)
+        self.assertIn("🇺🇸", html)
         self.assertNotIn("Send history", html)
         self.assertNotIn("Platform wallets", html)
 

@@ -183,7 +183,7 @@ class TestPnlPage(PnlBase):
         # Paper mode shows the paper portfolio only — the real
         # on-chain balance must not leak into it.
         html = self.client.get("/wallet").get_data(as_text=True)
-        self.assertIn("$100.00 CAD", html)  # paper portfolio value
+        self.assertIn("$100.00 USD", html)  # paper portfolio value
         self.assertNotIn("2.0000 SOL", html)
         # Real mode shows the on-chain balance only — no paper value.
         self.client.post("/choose-mode", data={
@@ -228,10 +228,10 @@ class TestPnlPage(PnlBase):
         self.assertAlmostEqual(rows[0]["total_value_usd"], 99.90,
                                places=1)
         # The home page now shows the portfolio total (the old /pnl
-        # page is gone): $99.90 CAD — the holding at its $0.01 mark
+        # page is gone): $99.90 USD — the holding at its $0.01 mark
         # price (990.099 GATE x $0.01 = $9.90) on top of $90 cash.
         self.assertIn("GATE", html)
-        self.assertIn("$99.90 CAD", html)
+        self.assertIn("$99.90 USD", html)
 
     def test_silent_loop_evaluation_records_snapshot(self):
         self.db.execute(

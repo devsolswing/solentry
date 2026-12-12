@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import logging
 import math
 import time
 import urllib.request
@@ -32,6 +33,8 @@ from .charts import (fetch_market_chart, geckoterminal_closes_1h)
 from .coin_meta import ensure_coin_meta
 from .solana import is_valid_address
 from .trenches import TOKENS_URL, _best_pair_incl_graduated, _default_get
+
+log = logging.getLogger("tradingbot.home_holdings")
 
 # Legacy SPL Token program + Token-2022 program (both can hold a
 # user's tokens; Gate is legacy SPL).
@@ -342,7 +345,13 @@ def fetch_chain_token_balances_detailed(rpc, pubkey: str):
                 "getTokenAccountsByOwner",
                 [pubkey, {"programId": program_id},
                  {"encoding": "jsonParsed"}])
-        except Exception:
+        except Exception as exc:
+            # Never silent (2026-12-11): a swallowed failure here
+            # froze the holdings list on last-saved rows with no
+            # log line anywhere saying why. Method + program +
+            # error, every time.
+            log.warning("[holdings] getTokenAccountsByOwner failed "
+                        "for program %s: %s", program_id, exc)
             continue
         ok = True
         answered.add(program_id)

@@ -100,6 +100,27 @@ class ExitAllBase(unittest.TestCase):
         self.rpc_patch = mock.patch.object(routes, "SolanaRpcClient")
         fake = self.rpc_patch.start()
         fake.return_value.get_balance_lamports.return_value = 0
+        # The chain lists 200 GATE (the manual tests seed 100
+        # manual + 100 bot): a complete read listing nothing
+        # would delete those rows as stale before the manual
+        # trade reaches the fuel gate (2026-12-11 cleanup).
+        def _token_accounts(method, params):
+            program = (params[1] or {}).get("programId")
+            if program != "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA":
+                return {"value": []}
+            return {"value": [{"account": {"data": {"parsed": {
+                "info": {"mint": GATE, "tokenAmount": {
+                    "amount": "200000000", "decimals": 6,
+                    "uiAmount": 200.0}}}}}}]}
+        fake.return_value._call.side_effect = _token_accounts
+        # rpc_client_for_url builds its client inside solana.py,
+        # so patching routes.SolanaRpcClient alone never reached
+        # the holdings read — it hit the real devnet RPC, whose
+        # complete empty read now deletes seeded rows.
+        self.rpc_url_patch = mock.patch.object(
+            routes, "rpc_client_for_url",
+            return_value=fake.return_value)
+        self.rpc_url_patch.start()
         signup(self.client, "alice")
         self.db = self.app.config["DB"]
         self.cfg = self.app.config["TRADINGBOT_CONFIG"]
@@ -108,6 +129,7 @@ class ExitAllBase(unittest.TestCase):
         ).fetchone()["id"]
 
     def tearDown(self):
+        self.rpc_url_patch.stop()
         self.rpc_patch.stop()
         self.tmp.cleanup()
 

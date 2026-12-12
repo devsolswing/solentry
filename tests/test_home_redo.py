@@ -249,7 +249,7 @@ class TestHoldingsHalfPanel(HomeRedoBase):
         # portfolio total in the balance box.
         self._choose_mode("paper")
         html = self._html("/wallet")
-        self.assertIn("$100.00 CAD", html)
+        self.assertIn("$100.00 USD", html)
         self.assertIn('data-live-cash="100.0"', html)
         self.assertIn("Demo trading (paper)", html)
 

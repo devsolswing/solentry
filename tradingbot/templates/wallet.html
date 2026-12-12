@@ -18,9 +18,9 @@
 {#     "HOME of the $GATE"                                            #}
 {#   four action buttons: BUY (gold, cart), SELL (red, download),    #}
 {#     Send / Receive (black, gold border)                            #}
-{#   BALANCE box: BALANCE + duration pills + CAD selector, TOTAL      #}
+{#   BALANCE box: BALANCE + duration pills + USD selector, TOTAL      #}
 {#     PORTFOLIO VALUE, big total with the % change beside it,        #}
-{#     ≈ $ CAD, candlestick chart                                    #}
+{#     ≈ $ USD, candlestick chart                                    #}
 {#   HOLDINGS: gold heading, one row per coin actually held — icon,   #}
 {#     name over the ticker in full, a true market chart next to    #}
 {#     the name, the position value in SOL to 5 decimals over the   #}
@@ -84,8 +84,8 @@
   <p class="muted small sol-mode">{{ mode_label }}</p>
 
   {# Balance window: gold-bordered card with BALANCE + duration
-     pills + the CAD selector on top, TOTAL PORTFOLIO VALUE, the
-     big total in SOL with the % change beside it, the ≈ $ CAD
+     pills + the USD selector on top, TOTAL PORTFOLIO VALUE, the
+     big total in SOL with the % change beside it, the ≈ $ USD
      equivalent, and the candlestick chart of P&L (real candles
      from recorded snapshots only — never invented). The total is
      the on-chain SOL balance (real) or paper cash + holdings
@@ -98,24 +98,29 @@
         <a class="home-range-btn{{ ' active' if key == chart_range else '' }}" href="{{ url_for('wallet', range=key) }}">{{ label }}</a>
         {% endfor %}
       </div>
-      {# Currency: the app prices in CAD, so the selector shows the
-         one display currency. It opens and closes like a dropdown;
-         there is no second currency to switch to yet. #}
+      {# Currency: every price and total here is computed in USD
+         (no FX conversion exists), so the selector says USD — it
+         used to say CAD over a USD figure (fixed 2026-12-11).
+         It opens and closes like a dropdown; there is no second
+         currency to switch to yet. #}
       <details class="home-currency">
-        <summary><span class="wallet-flag" aria-hidden="true">🇨🇦</span> CAD <span aria-hidden="true">▾</span></summary>
+        <summary><span class="wallet-flag" aria-hidden="true">🇺🇸</span> USD <span aria-hidden="true">▾</span></summary>
         <div class="home-currency-menu">
-          <p class="home-currency-option" aria-selected="true">🇨🇦 CAD — Canadian Dollar ✓</p>
-          <p class="muted small">Prices are shown in CAD.</p>
+          <p class="home-currency-option" aria-selected="true">🇺🇸 USD — US Dollar ✓</p>
+          <p class="muted small">Prices are shown in USD.</p>
         </div>
       </details>
     </div>
     <p class="portfolio-mode">TOTAL PORTFOLIO VALUE</p>
     <div class="home-total-row">
-      <p class="portfolio-total" data-balance{% if mode == 'paper' %} data-live-total-portfolio data-live-cash="{{ paper_cash }}"{% endif %}>{% if mode == 'paper' %}${{ "{:,.2f}".format(portfolio_usd) }} CAD{% else %}{% if portfolio_sol is not none %}{{ "%.4f"|format(portfolio_sol) }} SOL{% else %}Balance unavailable right now{% endif %}{% endif %}</p>
+      <p class="portfolio-total" data-balance{% if mode == 'paper' %} data-live-total-portfolio data-live-cash="{{ paper_cash }}" data-live-currency="USD"{% endif %}>{% if mode == 'paper' %}${{ "{:,.2f}".format(portfolio_usd) }} USD{% else %}{% if portfolio_sol is not none %}{{ "%.4f"|format(portfolio_sol) }} SOL{% else %}Balance unavailable right now{% endif %}{% endif %}</p>
       <p class="home-total-pct change-24h">{% if change_24h %}<span class="{{ 'up' if change_24h.pct >= 0 else 'down' }}">{{ "+$" if change_24h.delta >= 0 else "-$" }}{{ "%.2f"|format(change_24h.delta|abs) }} ({{ "+" if change_24h.pct >= 0 else "" }}{{ "%.2f"|format(change_24h.pct) }}%)</span>{% else %}<span class="muted">—</span>{% endif %}</p>
     </div>
     {% if mode != 'paper' and portfolio_usd is not none %}
-    <p class="home-total-cad muted">≈ ${{ "{:,.2f}".format(portfolio_usd) }} CAD</p>
+    <p class="home-total-usd muted">≈ ${{ "{:,.2f}".format(portfolio_usd) }} USD</p>
+    {% endif %}
+    {% if balances_stale and mode != 'paper' %}
+    <p class="muted small" data-portfolio-stale>Wallet SOL only — token balances couldn't be read from the chain, so holdings aren't included in this total.</p>
     {% endif %}
     {# Prices source: same wording as the coins page — a snapshot
        (CoinGecko down) must never look live on the home page. #}

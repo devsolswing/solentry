@@ -411,7 +411,7 @@ class TestHomeAccuracy(AccuracyBase):
         self.assertEqual(resp.status_code, 200)
         html = resp.get_data(as_text=True)
         # $100 paper cash + 100 Gate at $0.50 cost = $150.00.
-        self.assertIn("$150.00 CAD", html)
+        self.assertIn("$150.00 USD", html)
         # The row itself shows the honest empty state, never a
         # guessed price.
         self.assertIn("no data", html)

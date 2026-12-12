@@ -336,20 +336,27 @@ class TestRpcFailover(unittest.TestCase):
         self.assertEqual(calls, ["https://primary.example",
                                  "https://fallback.example"])
 
-    def test_node_error_is_not_retried_on_fallback(self):
+    def test_node_error_fails_over_to_fallback(self):
+        # 2026-12-11: a rate-limited primary answers with a
+        # JSON-RPC error object, not a dropped connection — the
+        # fallback must be tried, or every balance freezes while
+        # a healthy backup sits unused.
         calls = []
 
         def fake_post(url, payload):
             calls.append(url)
-            return {"error": {"code": -32601,
-                              "message": "Method not found"}}
+            if "primary" in url:
+                return {"error": {"code": -32601,
+                                  "message": "Method not found"}}
+            return {"result": {"value": 456}}
 
         client = SolanaRpcClient(
             "https://primary.example", http_post=fake_post,
             fallback_rpc_url="https://fallback.example")
-        with self.assertRaises(RpcError):
-            client.get_balance_lamports("1111111111111111")
-        self.assertEqual(calls, ["https://primary.example"])
+        self.assertEqual(client.get_balance_lamports("1111111111111111"),
+                         456)
+        self.assertEqual(calls, ["https://primary.example",
+                                 "https://fallback.example"])
 
     def test_no_fallback_is_a_single_attempt(self):
         calls = []

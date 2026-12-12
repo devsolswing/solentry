@@ -501,7 +501,7 @@ class TestHomeMockupLayout(HomeMockupBase):
         self.assertLess(html.index("home-actions-row"),
                         html.index("holdings-panel"))
 
-    def test_balance_window_has_label_durations_and_cad(self):
+    def test_balance_window_has_label_durations_and_usd(self):
         self._choose_mode("paper")
         html = self._html("/wallet")
         self.assertIn("BALANCE", html)
@@ -509,8 +509,8 @@ class TestHomeMockupLayout(HomeMockupBase):
         for label in ("1h", "1d", "1w", "1m", "1y", "All"):
             self.assertIn(f">{label}<", html)
         self.assertIn("home-currency", html)
-        self.assertIn("🇨🇦", html)
-        self.assertIn("CAD", html)
+        self.assertIn("🇺🇸", html)
+        self.assertIn("USD", html)
         self.assertIn('id="home-chart"', html)
         self.assertIn("home-chart-durations", html)
 
@@ -586,7 +586,7 @@ class TestHomeMockupLayout(HomeMockupBase):
 
 
 class TestHomeRealModeBalance(unittest.TestCase):
-    """The real-mode balance window: big SOL total, ≈ $ CAD, %.
+    """The real-mode balance window: big SOL total, ≈ $ USD, %.
 
     Rendered directly (the test client cannot reach real mode
     without an RPC): the figures here are arbitrary test values,
@@ -602,7 +602,7 @@ class TestHomeRealModeBalance(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_real_total_and_cad_and_pct_render(self):
+    def test_real_total_and_usd_and_pct_render(self):
         ctx = {
             "mode": "devnet", "mode_label": "Real trading — devnet",
             "paper_cash": 100.0, "portfolio_usd": 106.30,
@@ -622,7 +622,7 @@ class TestHomeRealModeBalance(unittest.TestCase):
         with self.app.test_request_context("/wallet"):
             html = render_template("wallet.html", **ctx)
         self.assertIn("1.2345 SOL", html)
-        self.assertIn("≈ $106.30 CAD", html)
+        self.assertIn("≈ $106.30 USD", html)
         self.assertIn("+3.25%", html)
         self.assertNotIn("2.45 SOL", html)
         self.assertNotIn("$185.20", html)

@@ -317,13 +317,17 @@ class TestDashboardTotal(_RealModeBase):
         self.assertIn("data-home-stale hidden", html)
 
     def test_stale_read_shows_the_banner_and_db_amounts(self):
-        # Chain down: the rows fall back to the DB's 10 MINT
-        # ($20 = 0.20 SOL), total 0.7000 SOL — and the page says
-        # the amounts are the last saved ones, not live.
+        # Chain down: the rows fall back to the DB's 10 MINT, and
+        # the page says the amounts are the last saved ones, not
+        # live. The TOTAL is wallet SOL only (0.5000, not the old
+        # 0.7000 with unconfirmed rows folded in) and says so
+        # (2026-12-11 holdings cleanup).
         resp = self._wallet_html(chain_fail=True)
         html = resp.get_data(as_text=True)
         self.assertEqual(resp.status_code, 200)
-        self.assertIn("0.7000 SOL", html)
+        self.assertIn("0.5000 SOL", html)
+        self.assertNotIn("0.7000 SOL", html)
+        self.assertIn("Wallet SOL only", html)
         self.assertIn("last saved ones", html)
 
     def test_dashboard_page_shows_the_banner_too(self):

@@ -799,7 +799,7 @@ body.app-shell.fit-screen .wrap { padding: 4px 12px 84px; }
 .home-total-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
 .home-total-row .portfolio-total { margin: 2px 0 0; text-align: left; flex: 1 1 auto; min-width: 0; }
 .home-total-pct { font-size: clamp(20px, 3dvh, 26px); font-weight: 900; margin: 2px 0 0; flex: 0 0 auto; }
-.home-total-cad { margin: 2px 0 0; font-size: 15px; }
+.home-total-usd { margin: 2px 0 0; font-size: 15px; }
 /* Currency selector: the app prices in CAD, so the dropdown lists
    the one display currency. A <details> element — it opens and
    closes with no JavaScript. */
@@ -974,7 +974,7 @@ body.app-shell.fit-screen .wrap { overflow: hidden; display: flex; flex-directio
 .home-total-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
 .home-total-row .portfolio-total { margin: 0; text-align: left; flex: 1 1 auto; min-width: 0; }
 .home-total-pct { font-size: clamp(16px, 2.4dvh, 20px); font-weight: 900; margin: 0; flex: 0 0 auto; }
-.home-total-cad { margin: 0; font-size: 13px; }
+.home-total-usd { margin: 0; font-size: 13px; }
 .home-chart { margin-top: 4px; }
 .home-chart-wrap svg { width: 100%; height: 100px; display: block; }
 /* HOLDINGS heading: gold, no line under it — the photo has none. */

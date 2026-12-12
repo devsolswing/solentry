@@ -24,6 +24,7 @@
       <span class="markets-portfolio-label">PORTFOLIO</span>
       <p class="markets-portfolio-usd" data-markets-portfolio-usd>{% if portfolio_usd is not none %}${{ "{:,.2f}".format(portfolio_usd) }}{% else %}no data{% endif %}</p>
       <p class="markets-portfolio-sol" data-markets-portfolio-sol>{% if portfolio_sol is not none %}{{ "%.4f"|format(portfolio_sol) }} SOL{% else %}no data{% endif %}</p>
+      <p class="muted small" data-markets-portfolio-stale{% if not balances_stale %} hidden{% endif %}>Wallet SOL only — token balances couldn't be read from the chain, so holdings aren't included.</p>
     </div>
   </div>
 

@@ -522,6 +522,77 @@ def _real_holdings_view(db, user_id: int) -> list:
     return [merged[k] for k in sorted(merged)]
 
 
+def _cleanup_absent_real_holdings(db, user_id: int, db_rows: list,
+                                  chain_mints: set,
+                                  manual_amounts: dict,
+                                  bot_snapshot: list) -> None:
+    """Permanently delete real rows for mints a COMPLETE chain
+    read proves absent (retroactive cleanup, 2026-12-11).
+
+    Only called when BOTH token programs answered, so a mint the
+    chain does not list is really gone (zero balance accounts are
+    skipped by the read, so absent covers zero). This is what
+    clears rows left behind before the reclaim-drop fix existed:
+    per-render reconciliation only hid them while reads succeeded,
+    and they came back on every failed read. Legacy symbol rows
+    (coin_id is not a mint address) are never touched — the chain
+    can say nothing about them. Paper rows are never touched.
+    Deletes are amount-guarded against the pre-read snapshot, so a
+    buy that lands while the chain read is in flight (changing the
+    row's amount) is never deleted by a read that predates it.
+    Bot watches clear like a full sell. Logs every mint deleted.
+    Never raises — bookkeeping must never break a page render."""
+    gone = sorted({row["coin_id"] for row in db_rows or []
+                   if row.get("coin_id")
+                   and row["coin_id"] not in chain_mints
+                   and is_valid_address(row["coin_id"])})
+    if not gone:
+        return
+    try:
+        try:
+            from .scanner import clear_watches
+        except Exception:
+            clear_watches = None
+        deleted = []
+        for mint in gone:
+            removed = 0
+            if mint in manual_amounts:
+                cur = db.execute(
+                    "DELETE FROM real_holdings WHERE user_id = ? "
+                    "AND coin_id = ? AND amount = ?",
+                    (user_id, mint, manual_amounts[mint]))
+                removed += cur.rowcount or 0
+            for row_id, bot_id, coin_id, amount in bot_snapshot:
+                if coin_id != mint:
+                    continue
+                cur = db.execute(
+                    "DELETE FROM bot_positions WHERE id = ? "
+                    "AND amount = ? AND mode = 'real'",
+                    (row_id, amount))
+                if cur.rowcount:
+                    removed += cur.rowcount
+                    if clear_watches is not None:
+                        try:
+                            clear_watches(db, bot_id, mint)
+                        except Exception:
+                            pass
+            if removed:
+                deleted.append(mint)
+        db.commit()
+        if deleted:
+            log.info("[holdings-cleanup] user %s: complete chain "
+                     "read proved %d mint(s) absent; deleted stale "
+                     "real rows for: %s", user_id, len(deleted),
+                     ", ".join(deleted))
+    except Exception:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        log.warning("[holdings-cleanup] user %s: cleanup failed; "
+                    "rows kept", user_id, exc_info=True)
+
+
 def _reconciled_real_holdings(app, db, user_id: int) -> tuple[list, bool, bool]:
     """Real holdings with on-chain balances merged in (devnet).
 
@@ -539,13 +610,30 @@ def _reconciled_real_holdings(app, db, user_id: int) -> tuple[list, bool, bool]:
     a partial read keeps every DB row (a flaky Token-2022 read
     must never hide Gate). Any failure (no wallet, RPC down,
     partial read) falls back to the DB view alone — a chain
-    problem must never hide a recorded holding. Nothing here
-    writes to the DB; the reconciliation is per-render only."""
+    problem must never hide a recorded holding. A COMPLETE read
+    also writes through (2026-12-11): DB rows for mints the chain
+    proves absent are permanently deleted, so stale rows left by
+    sells/reclaims that predated the reclaim-drop fix cannot come
+    back on the next failed read. Partial or failed reads never
+    delete anything."""
     db_rows = _real_holdings_view(db, user_id)
     try:
         wallet = _wallet(app, user_id)
         if not wallet:
             return db_rows, True, False
+        # Pre-read snapshot for the amount-guarded cleanup below:
+        # a buy landing mid-read changes an amount, and its row
+        # must survive a read that predates it.
+        manual_amounts = {
+            r["coin_id"]: float(r["amount"]) for r in db.execute(
+                "SELECT coin_id, amount FROM real_holdings "
+                "WHERE user_id = ?", (user_id,)).fetchall()}
+        bot_snapshot = [
+            (r["id"], r["bot_id"], r["coin_id"], float(r["amount"]))
+            for r in db.execute(
+                "SELECT id, bot_id, coin_id, amount FROM "
+                "bot_positions WHERE user_id = ? AND mode = 'real'",
+                (user_id,)).fetchall()]
         client = rpc_client_for_url(_cfg(app), _cfg(app).rpc_url)
         chain, chain_ok, answered = fetch_chain_token_balances_detailed(
             client, wallet["pubkey"])
@@ -565,12 +653,23 @@ def _reconciled_real_holdings(app, db, user_id: int) -> tuple[list, bool, bool]:
                        if row["coin_id"] not in chain_mints]
             if missing:
                 program_for_mint = mint_token_programs(client, missing)
+        if chain_complete:
+            # Both programs answered: mints the chain does not
+            # list are really gone — delete their stale DB rows
+            # for good (never on a partial or failed read).
+            _cleanup_absent_real_holdings(
+                db, user_id, db_rows,
+                {b.get("mint") for b in chain if b.get("mint")},
+                manual_amounts, bot_snapshot)
         return reconcile_holdings(
             db_rows, chain, chain_complete=chain_complete,
             answered_programs=answered,
             program_for_mint=program_for_mint), chain_ok, \
             chain_complete
     except Exception:
+        log.warning("[holdings] reconciled read failed for user %s; "
+                    "showing last saved rows", user_id,
+                    exc_info=True)
         return db_rows, False, False
 
 
@@ -3625,9 +3724,14 @@ def register_routes(app: Flask) -> None:
             # balance alone, so it read 0.0030 SOL while the rows
             # below it were worth ~$3.94. Without a live SOL price
             # the holdings cannot be expressed in SOL, so the total
-            # falls back to the SOL balance alone.
+            # falls back to the SOL balance alone. When the token
+            # balance read FAILED (balances_stale), the rows are
+            # unconfirmed last-saved amounts: the total is wallet
+            # SOL only and the page labels it so — stale rows must
+            # never inflate the headline total (2026-12-11).
             holdings_sol = (holdings_value / sol_price
-                            if sol_price else None)
+                            if sol_price and not balances_stale
+                            else None)
             if real_sol is not None and holdings_sol is not None:
                 portfolio_sol = real_sol + holdings_sol
             else:
@@ -3736,6 +3840,8 @@ def register_routes(app: Flask) -> None:
                 "bots": bots, "activity": activity,
                 "coin_rows": coin_rows, "mode": mode,
                 "balances_stale": balances_stale,
+                "portfolio_stale": bool(balances_stale
+                                        and mode == "devnet"),
                 "mode_label": _mode_label(mode, _cfg(app)),
                 "portfolio_sol": portfolio_sol,
                 "portfolio_usd": portfolio_usd,
@@ -3782,6 +3888,8 @@ def register_routes(app: Flask) -> None:
             "mode": data["mode"], "mode_label": data["mode_label"],
             "portfolio_usd": portfolio_usd,
             "portfolio_sol": portfolio_sol,
+            "balances_stale": data["balances_stale"],
+            "portfolio_stale": data["portfolio_stale"],
             "sol_price_usd": sol_price,
         }
         out.update(_markets_sections(app))
@@ -3831,6 +3939,7 @@ def register_routes(app: Flask) -> None:
             "portfolio": {
                 "usd": data["portfolio_usd"],
                 "sol": data["portfolio_sol"],
+                "stale": data["portfolio_stale"],
                 "usd_display": (
                     "${:,.2f}".format(data["portfolio_usd"])
                     if data["portfolio_usd"] is not None else None),

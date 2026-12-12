@@ -552,6 +552,10 @@ class TestManualRealFuel(unittest.TestCase):
             "avg_price) VALUES (?, ?, ?, ?)",
             (self.user_id, GATE, 100.0, GATE_PRICE))
         db.commit()
+        # The chain must list the 100 GATE, or the complete-read
+        # holdings cleanup (2026-12-11) deletes the row before
+        # the sell ever reaches the fuel gate.
+        self.rpc._gate_tokens = 100.0
         resp = self.client.post(f"/coins/{GATE}/sell", data={
             "csrf_token": csrf(self.client, "/wallet"),
             "sell_all": "1", "bot_id": str(self.bot_id)},

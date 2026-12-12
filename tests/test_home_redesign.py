@@ -175,12 +175,12 @@ class TestHomeRedesignLayout(HomeMockupBase):
         self.assertIn('data-overlay-open="home-send-overlay"', html)
         self.assertIn('data-overlay-open="home-receive-overlay"', html)
 
-    def test_balance_card_has_pills_cad_and_chart(self):
+    def test_balance_card_has_pills_usd_and_chart(self):
         html = self._home_with_rows([])
         for label in ("1h", "1d", "1w", "1m", "1y", "All"):
             self.assertIn(">%s<" % label, html)
         self.assertIn("TOTAL PORTFOLIO VALUE", html)
-        self.assertIn("CAD", html)
+        self.assertIn("USD", html)
         self.assertIn('id="home-chart"', html)
 
     def test_header_is_the_photo_header_with_no_topbar(self):

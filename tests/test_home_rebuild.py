@@ -251,7 +251,7 @@ class TestHomeRebuildRealData(unittest.TestCase):
             html = render_template("wallet.html",
                                    **_direct_ctx(rows))
         self.assertIn("1.2345 SOL", html)
-        self.assertIn("≈ $106.30 CAD", html)
+        self.assertIn("≈ $106.30 USD", html)
         self.assertIn("+3.25%", html)
         self.assertIn("HOLDINGS", html)
         # The SOL row's info page is the Solana page (2026-12-05,

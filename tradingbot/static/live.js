@@ -377,6 +377,11 @@
           } else if (solEl) {
             solEl.textContent = 'no data';
           }
+          var staleEl = marketsList.querySelector(
+            '[data-markets-portfolio-stale]');
+          if (staleEl) {
+            staleEl.hidden = !data.portfolio.stale;
+          }
         }
         if (changed) {
           refreshLiveCollections();
@@ -662,7 +667,8 @@
     portfolioEls.forEach(function (el) {
       var cash = parseFloat(el.getAttribute('data-live-cash'));
       if (holdings !== null && !isNaN(cash)) {
-        el.textContent = fmtMoney(cash + holdings) + ' CAD';
+        el.textContent = fmtMoney(cash + holdings) + ' ' +
+          (el.getAttribute('data-live-currency') || 'CAD');
       }
     });
   }

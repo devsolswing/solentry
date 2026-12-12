@@ -250,7 +250,7 @@ class TestWalletIsHomepage(HomeBase):
         self.assertIn("portfolio-head", html)
         self.assertIn("Support ID", html)
 
-    def test_wallet_has_fox_header_and_canadian_flag(self):
+    def test_wallet_has_fox_header_and_usd_flag(self):
         self._choose_mode("paper")
         html = self._html("/wallet")
         # Home is the fox layout now; the door art lives on /wallet/details.
@@ -259,7 +259,7 @@ class TestWalletIsHomepage(HomeBase):
         self.assertNotIn("data:image/jpeg;base64,", html)
         self.assertIn("fox-red-480.jpg", html)
         self.assertIn("SolEntry fox logo", html)
-        self.assertIn("🇨🇦", html)
+        self.assertIn("🇺🇸", html)
         self._choose_mode("devnet")
         details = self._html("/wallet/details")
         # Page 13 concept (2026-11-29): the door art is gone — the
@@ -278,7 +278,7 @@ class TestWalletIsHomepage(HomeBase):
         # The old "Paper balance: $X CAD cash" summary line is
         # gone (2026-11-11 compact): the paper cash is the
         # portfolio total in the balance box.
-        self.assertIn("$100.00 CAD", paper)
+        self.assertIn("$100.00 USD", paper)
         self.assertIn('data-live-cash="100.0"', paper)
         self.assertNotIn("Send history", paper)
         self._choose_mode("devnet")

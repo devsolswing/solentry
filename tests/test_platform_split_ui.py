@@ -272,7 +272,7 @@ class TestModeSeparation(SplitBase):
         # (the old /pnl page, where this was checked, is gone).
         home = self._html("/wallet")
         self.assertIn("Demo trading (paper)", home)
-        self.assertIn("$99.90 CAD", home)
+        self.assertIn("$99.90 USD", home)
 
     def test_activity_rows_are_mode_tagged_and_filtered(self):
         rows = self.db.execute(

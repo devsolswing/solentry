@@ -15,9 +15,12 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import os
 import time
 import urllib.request
+
+log = logging.getLogger("tradingbot.solana")
 
 SYSTEM_PROGRAM = "11111111111111111111111111111111"
 TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
@@ -537,10 +540,14 @@ def sign_message(seed: bytes, message: bytes) -> tuple[str, str]:
 def rpc_client_for_url(cfg, url: str):
     """RPC client for an arbitrary URL, with the configured fallback.
 
-    The fallback (publicnode) is tried only when the request itself
-    fails (transport error / timeout) — a node error response is
-    raised at once, never retried (see SolanaRpcClient._call).
-    Every balance read in the app must go through this (or
+    The fallback (publicnode) is tried when the request itself
+    fails (transport error / timeout) AND when the primary answers
+    with a JSON-RPC error response (rate-limit / quota errors are
+    node answers, not request errors — 2026-12-11: Helius error
+    objects froze every balance while a healthy fallback sat
+    unused). sendTransaction is the one exception: a write the
+    primary rejected is never re-sent to the fallback. Every
+    balance read in the app must go through this (or
     rpc_client_for_config): a bare SolanaRpcClient(url) has no
     fallback, so one rate-limited endpoint freezes every balance
     the page and the bots read (2026-11-24: the Home amounts froze
@@ -602,41 +609,53 @@ class SolanaRpcClient:
 
     def _call(self, method, params):
         """One RPC call, with failover: the primary URL first, then
-        the fallback URL when one is configured — but only when the
-        request itself failed (transport error / timeout). A node
-        error RESPONSE (bad method, bad params) is raised at once
-        and never retried on the fallback: the request is wrong,
-        not the node. Without a fallback this is exactly one
-        attempt, as before."""
+        the fallback URL when one is configured. Failover happens
+        on transport errors/timeouts AND on JSON-RPC error
+        responses (2026-12-11): a rate-limited primary answers
+        with an error object, not a dropped connection, and the
+        old raise-at-once rule left the healthy fallback unused
+        while every balance froze. The one exception is
+        sendTransaction: a write the primary rejected (preflight
+        failure) is never re-sent to the fallback, where a lagging
+        node's different state might accept it. When every URL
+        fails, the LAST node's real error is raised (method + code
+        + message) instead of a bare "rpc error response" — a
+        removed method used to fail with no usable detail.
+        Without a fallback this is exactly one attempt."""
         payload = {"jsonrpc": "2.0", "id": 1, "method": method,
                    "params": params}
         urls = [self.rpc_url]
         if self.fallback_rpc_url and \
                 self.fallback_rpc_url != self.rpc_url:
             urls.append(self.fallback_rpc_url)
-        last_transport_error = None
-        for url in urls:
+        last_error = None
+        for index, url in enumerate(urls):
             try:
                 resp = self.http_post(url, payload)
             except Exception as exc:
-                last_transport_error = exc
+                last_error = RpcError("rpc request failed")
+                last_error.__cause__ = exc
                 continue
             if not isinstance(resp, dict):
-                raise RpcError(
+                last_error = RpcError(
                     f"rpc error response: {method}: not a JSON object")
+                continue
             err = resp.get("error")
             if err is not None:
-                # Surface the node's real error (method + code +
-                # message) instead of a bare "rpc error response" — a
-                # removed method used to fail with no usable detail.
                 if isinstance(err, dict):
                     detail = f"{err.get('code')} {err.get('message')}"
                 else:
                     detail = str(err)
-                raise RpcError(
+                last_error = RpcError(
                     f"rpc error response: {method}: {detail}"[:200])
+                if method == "sendTransaction":
+                    raise last_error
+                if index + 1 < len(urls):
+                    log.warning("[rpc] %s error from primary (%s); "
+                                "trying fallback", method, detail)
+                continue
             return resp.get("result")
-        raise RpcError("rpc request failed") from last_transport_error
+        raise last_error or RpcError("rpc request failed")
 
     def get_balance_lamports(self, pubkey: str) -> int:
         result = self._call("getBalance", [pubkey])
