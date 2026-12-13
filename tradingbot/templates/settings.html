@@ -119,6 +119,15 @@
   <p class="muted">No signing bot yet.</p>
   {% endif %}
 
+  <h2>Watchdog</h2>
+  <p class="muted">Your account has one dedicated Watchdog — it watches your prices, holdings and bots, and switches silent trading off the moment the data cannot be trusted. Give this ID to tech support if you ever need help with your account.</p>
+  {% if watchdog_id %}
+  <p>Watchdog ID: <b>{{ watchdog_id }}</b></p>
+  <p class="muted">This ID can never be changed.</p>
+  {% else %}
+  <p class="muted">No Watchdog yet.</p>
+  {% endif %}
+
   <h2 id="wallet-backup">Wallet backup</h2>
   <p class="muted">Your app wallet's private key is the only way to get this wallet back outside SolEntry — import it into Phantom as a private key and the wallet is yours anywhere. Anyone with this key controls the wallet, so never share it and never paste it into a chat or a website. App wallets have no seed phrase — the private key below is the backup.</p>
   {% if wallet_key %}

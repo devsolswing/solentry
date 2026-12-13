@@ -967,6 +967,17 @@ class HeliusStream:
                 return True
         return False
 
+    def seconds_since_last_message(self, now: float | None = None):
+        """Seconds since the last WebSocket message arrived, or
+        None when no message has ever arrived. The Watchdog reads
+        this (monitoring only) — a stream that has gone quiet is a
+        finding, never a trip on its own, because the chain backup
+        covers prices while the stream reconnects."""
+        if not self._last_message_at:
+            return None
+        return (time.time() if now is None else now) \
+            - self._last_message_at
+
     def start(self) -> None:
         if self._started or not self.enabled:
             return

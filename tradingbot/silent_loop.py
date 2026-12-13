@@ -99,6 +99,7 @@ from .solana import (SolanaRpcClient, is_valid_address,
                      lamports_to_sol, rpc_client_for_config)
 from .streaming import SOL_MAX_AGE_SECONDS, chain_price_usd_for_mints
 from .trenches import fetch_trenches_scan
+from . import watchdog as watchdog_mod
 
 MIN_PAPER_TRADE_USD = 1.0
 REAL_SWAP_UNAVAILABLE = "real swap not available in v1"
@@ -4652,11 +4653,15 @@ def _fast_exit_loop(db_path: str, cfg, feed, rpc_factory=None,
 def run_once(db: sqlite3.Connection, cfg: Config, price_fetcher=None,
              rpc_factory=None, real_executor=None,
              trenches_fetcher=None, feed=None,
-             sweep_price_fetcher=None) -> list:
+             sweep_price_fetcher=None, stream=None) -> list:
     """One loop iteration over every silent-enabled bot.
 
     Returns a list of per-bot outcome dicts. A failure for one bot is
-    recorded and never stops the others. The trenches scan
+    recorded and never stops the others. Before any bot evaluates,
+    the Watchdog runs one pass per user with a silent bot: a user
+    whose data is untrusted (feed stale for all held coins, or the
+    feed disagreeing with the chain twice straight) has silent
+    switched OFF and their bots skip this pass. The trenches scan
     (DexScreener — discovery + activity metadata only) is fetched at
     most once per iteration, only when at least one silent bot has a
     valid trenches or scanner rule set, and is repriced onto the
@@ -4684,6 +4689,34 @@ def run_once(db: sqlite3.Connection, cfg: Config, price_fetcher=None,
     bots = db.execute(
         "SELECT * FROM bots WHERE silent = 1 ORDER BY id").fetchall()
     bots = [_display_bot(b) for b in bots]
+    # Watchdog (stage 1, 2026-11-25): before any bot evaluates,
+    # each user with a silent bot gets one Watchdog pass. A
+    # tripped user — feed stale for all held coins, or the feed
+    # disagreeing with the chain on two straight checks — has
+    # already had silent switched OFF by the Watchdog, and their
+    # bots are left out of this pass entirely, so no trade is
+    # decided on untrusted data. A Watchdog failure never stops
+    # the loop or a user's bots: evaluate_watchdog never raises,
+    # and the loop's own price gate still refuses buys on stale
+    # prices. The tick-driven fast-exit thread is NOT gated here
+    # (stage 1): exits are the safety mechanism and fire on the
+    # feed tick itself — a dead feed produces no ticks, so no
+    # fast exit can fire on stale data.
+    tripped_users: set = set()
+    for _uid in sorted({b["user_id"] for b in bots}):
+        try:
+            _wd = watchdog_mod.evaluate_watchdog(
+                db, cfg, _uid, feed=feed, rpc_factory=rpc_factory,
+                stream=stream)
+        except Exception as _wd_exc:  # a broken watcher never
+            # stops trading: loud log, bots evaluate normally.
+            print(f"[watchdog] hook failed for user {_uid}: "
+                  f"{_wd_exc}", flush=True)
+            continue
+        if _wd.get("tripped"):
+            tripped_users.add(_uid)
+    if tripped_users:
+        bots = [b for b in bots if b["user_id"] not in tripped_users]
     trenches_data = None
     needs_trenches = False
     for bot in bots:
@@ -4893,7 +4926,7 @@ def _record_snapshots(db: sqlite3.Connection, cfg: Config,
 def loop_forever(db_path: str, cfg: Config, interval: int | None = None,
                  price_fetcher=None, rpc_factory=None,
                  real_executor=None, once: bool = False,
-                 trenches_fetcher=None, feed=None) -> None:
+                 trenches_fetcher=None, feed=None, stream=None) -> None:
     """Run iterations forever (or once with once=True). Opens a fresh
     DB connection per iteration so the web process's connection is
     never shared across threads. The 15-second top-10 watch starts
@@ -4959,7 +4992,7 @@ def loop_forever(db_path: str, cfg: Config, interval: int | None = None,
                                 rpc_factory=rpc_factory,
                                 real_executor=real_executor,
                                 trenches_fetcher=trenches_fetcher,
-                                feed=feed)
+                                feed=feed, stream=stream)
         except Exception as exc:  # loop-level failure: log, keep going
             print(f"[silent-loop] iteration failed: {exc}", flush=True)
             outcomes = []
@@ -4996,7 +5029,8 @@ def start_background_loop(app) -> threading.Thread | None:
     thread = threading.Thread(
         target=loop_forever,
         args=(cfg.database_path, cfg, cfg.silent_loop_interval_seconds),
-        kwargs={"feed": app.config.get("LIVE_FEED")},
+        kwargs={"feed": app.config.get("LIVE_FEED"),
+                "stream": app.config.get("HELIUS_STREAM")},
         daemon=True, name="silent-loop")
     thread.start()
     app._silent_loop_started = True

@@ -56,6 +56,7 @@ from . import rent_reclaim as rent_reclaim_mod
 from . import seo as seo_mod
 from . import signing_bot as signing_bot_mod
 from . import token_send as token_send_mod
+from . import watchdog as watchdog_mod
 from .charts import (CHART_RANGES, RANGE_SHORT_LABELS,
                      fetch_market_chart, fetch_sol_market_stats,
                      fetch_trade_flow, format_market_cap, high_low_24h,
@@ -2349,6 +2350,9 @@ def _create_account_from_pending(db, app, pending) -> int | None:
     # Every account gets ONE dedicated signing bot (with its
     # immutable 8-digit support ID) at signup.
     signing_bot_mod.ensure_signing_bot(db, user_id)
+    # And ONE dedicated Watchdog (with its own immutable 8-digit
+    # ID, shown in Settings for tech support) at signup.
+    watchdog_mod.ensure_watchdog(db, user_id)
     db.execute(
         "INSERT INTO paper_portfolio (user_id, cash_usd) "
         "VALUES (?, ?)", (user_id, _cfg(app).paper_start_cash))
@@ -2880,6 +2884,8 @@ def register_routes(app: Flask) -> None:
             recovery_hint=row["recovery_hint"],
             passkeys=passkey_rows,
             support_id=signing_bot["support_id"] if signing_bot else "",
+            watchdog_id=watchdog_mod.get_watchdog_id(_db(app),
+                                                     user["id"]),
             wallet_key=wallet_key or ""))
         if wallet_key:
             resp.headers["Cache-Control"] = (

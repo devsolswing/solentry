@@ -279,6 +279,39 @@ CREATE TABLE IF NOT EXISTS signing_bots (
     FOREIGN KEY (user_id) REFERENCES users (id)
 );
 
+-- Per-account Watchdog (stage 1, 2026-11-25): one monitor bot per
+-- account, a clone for every user, hidden from user sight — the
+-- only place it appears is its watchdog_id in Settings for tech
+-- support (same pattern as the signing bot's support ID).
+-- watchdog_id is exactly 8 digits, unique across accounts AND
+-- across the signing bots, and IMMUTABLE — the only writes to
+-- this table are INSERTs (signup / backfill / ensure on read).
+-- No route, form, or code path anywhere in this app can change
+-- it. watchdog_state is the Watchdog's own memory: whether the
+-- account's data is currently trusted, why it tripped, the
+-- disagreement streak, and a per-bot snapshot (bot ID, mode,
+-- silent flag, recent evaluation failures) so support can see
+-- what the Watchdog saw.
+CREATE TABLE IF NOT EXISTS watchdogs (
+    user_id INTEGER PRIMARY KEY,
+    watchdog_id TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (user_id) REFERENCES users (id)
+);
+
+CREATE TABLE IF NOT EXISTS watchdog_state (
+    user_id INTEGER PRIMARY KEY,
+    status TEXT NOT NULL DEFAULT 'ok',
+    trip_reason TEXT NOT NULL DEFAULT '',
+    tripped_at TEXT,
+    last_check_at TEXT,
+    consecutive_disagreements INTEGER NOT NULL DEFAULT 0,
+    last_holdings_check_at TEXT,
+    bot_states TEXT NOT NULL DEFAULT '{}',
+    last_finding TEXT NOT NULL DEFAULT '',
+    FOREIGN KEY (user_id) REFERENCES users (id)
+);
+
 -- Project donation wallet: RETIRED 2026-11-10. All donations go
 -- only to the recipient in FEE_RECIPIENT_PUBKEY; the generated
 -- wallet's row is purged at startup and nothing ever writes here.
@@ -1019,6 +1052,17 @@ def _backfill_signing_bots(conn: sqlite3.Connection) -> None:
         ensure_signing_bot(conn, user_id)
 
 
+def _backfill_watchdogs(conn: sqlite3.Connection) -> None:
+    """One-time, idempotent backfill: users created before the
+    Watchdog existed get one (with a fresh Watchdog ID)."""
+    from .watchdog import ensure_watchdog
+
+    user_ids = [r["id"] for r in conn.execute(
+        "SELECT id FROM users").fetchall()]
+    for user_id in user_ids:
+        ensure_watchdog(conn, user_id)
+
+
 def _reset_paper_50_cad(conn: sqlite3.Connection) -> None:
     """One-time reset (2026-11-09): paper trading restarts at $50 CAD.
 
@@ -1220,6 +1264,7 @@ def init_db(path: str) -> sqlite3.Connection:
     _seed_promo_codes(conn)
     _backfill_pumpfun_wallets(conn)
     _backfill_signing_bots(conn)
+    _backfill_watchdogs(conn)
     _backfill_builderbots(conn)
     # Bot modes (2026-11-26): existing preset bots get their invisible
     # mode suffix ("Middydemobot" / "Middyrealsol") so the two copies

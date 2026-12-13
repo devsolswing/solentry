@@ -26,7 +26,11 @@ if __name__ == "__main__":
         # the app runs on the DexScreener poll exactly as before.
         from tradingbot.streaming import start_helius_stream
 
-        start_helius_stream(app)
+        # Kept on the app so the silent loop's Watchdog can read
+        # stream liveness (monitoring only — a quiet stream never
+        # trips the breaker on its own; the chain backup covers
+        # prices while it reconnects).
+        app.config["HELIUS_STREAM"] = start_helius_stream(app)
     if cfg.silent_loop_enabled:
         from tradingbot.silent_loop import start_background_loop
 
