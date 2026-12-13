@@ -70,6 +70,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from .provider_guard import (get_guard, is_rate_limit_error,
+                             retry_after_seconds)
 from .solana import SolanaRpcClient, is_valid_address
 
 log = __import__("logging").getLogger("tradingbot.jupiter")
@@ -126,8 +128,17 @@ def _http_get_json(url: str, headers: dict | None = None) -> dict:
                       **(headers or {})})
     try:
         with urllib.request.urlopen(req, timeout=_HTTP_TIMEOUT_SECONDS) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+            payload = json.loads(resp.read().decode("utf-8"))
+        get_guard("jupiter").record_success()
+        return payload
     except urllib.error.HTTPError as exc:
+        if is_rate_limit_error(exc):
+            # Feed the shared Jupiter guard (2026-12-13): quote
+            # traffic 429ing must back the SOL-price poll off too,
+            # and vice versa — one clock, not two retry storms.
+            get_guard("jupiter").record_rate_limited(
+                f"Jupiter HTTP 429 ({url.split('?')[0]})",
+                retry_after=retry_after_seconds(exc.headers))
         try:
             body = json.loads(exc.read().decode("utf-8"))
         except Exception:
@@ -150,8 +161,17 @@ def _http_post_json(url: str, payload: dict,
         method="POST")
     try:
         with urllib.request.urlopen(req, timeout=_HTTP_TIMEOUT_SECONDS) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+            payload = json.loads(resp.read().decode("utf-8"))
+        get_guard("jupiter").record_success()
+        return payload
     except urllib.error.HTTPError as exc:
+        if is_rate_limit_error(exc):
+            # Feed the shared Jupiter guard (2026-12-13): quote
+            # traffic 429ing must back the SOL-price poll off too,
+            # and vice versa — one clock, not two retry storms.
+            get_guard("jupiter").record_rate_limited(
+                f"Jupiter HTTP 429 ({url.split('?')[0]})",
+                retry_after=retry_after_seconds(exc.headers))
         try:
             body = json.loads(exc.read().decode("utf-8"))
         except Exception:

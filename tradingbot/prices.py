@@ -7,8 +7,11 @@ provides is SOL in USD, because SOL is the base currency the app
 values everything in (bonding-curve quotes, gas, balances) — never
 a listed or buyable coin.
 
-Source: Jupiter lite-api price v3 (lite-api.jup.ag/price/v3, no key),
-one mint (wrapped SOL), cached 60 seconds. A fetch failure returns
+Source: Jupiter price v3, one mint (wrapped SOL), cached 60
+seconds. Keyless on the lite host by default; when JUPITER_API_KEY
+is set the keyed host (api.jup.ag) is used with the x-api-key
+header for higher rate limits (2026-12-13: the free tier 429'd
+and the SOL tick went stale). A fetch failure returns
 None — the caller refuses plainly instead of converting at a guessed
 rate. There is no fallback snapshot: the old baked CoinGecko
 snapshot (2026-11-09) once served 4-day-old prices as if they were
@@ -28,15 +31,29 @@ tests) — never a second live number beside the feed's tick.
 from __future__ import annotations
 
 import json
+import logging
 import math
+import os
 import time
+import urllib.error
 import urllib.request
+
+from .provider_guard import (get_guard, is_rate_limit_error,
+                             retry_after_seconds)
+
+log = logging.getLogger("tradingbot.prices")
 
 SOL_MINT = "So11111111111111111111111111111111111111112"
 JUPITER_PRICE_URL = "https://lite-api.jup.ag/price/v3?ids={}"
+JUPITER_PRICE_KEYED_URL = "https://api.jup.ag/price/v3?ids={}"
 
 _CACHE_TTL_SECONDS = 60
-_cache: dict = {"at": 0.0, "price": None, "change_24h": None}
+# "next_attempt_at": while the Jupiter circuit is open / backing
+# off after a 429, fetches are skipped entirely and None is
+# returned — stale stays labeled stale, never presented live, and
+# the retry storm that keeps a free-tier key at max usage stops.
+_cache: dict = {"at": 0.0, "price": None, "change_24h": None,
+                "next_attempt_at": 0.0}
 
 
 def _fetch_sol_price(timeout: float = 10) -> tuple[float | None, float | None]:
@@ -45,14 +62,31 @@ def _fetch_sol_price(timeout: float = 10) -> tuple[float | None, float | None]:
     one fetch — the chain-read fallback passes 5s so a down
     Jupiter cannot stall a poll; other callers keep the 10s
     default."""
+    key = (os.environ.get("JUPITER_API_KEY") or "").strip()
+    url = (JUPITER_PRICE_KEYED_URL if key
+           else JUPITER_PRICE_URL).format(SOL_MINT)
+    headers = {"User-Agent": "trading-bot-app"}
+    if key:
+        headers["x-api-key"] = key
+    guard = get_guard("jupiter")
     try:
-        req = urllib.request.Request(
-            JUPITER_PRICE_URL.format(SOL_MINT),
-            headers={"User-Agent": "trading-bot-app"})
+        req = urllib.request.Request(url, headers=headers)
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        if is_rate_limit_error(exc):
+            delay = guard.record_rate_limited(
+                "Jupiter price HTTP 429",
+                retry_after=retry_after_seconds(exc.headers))
+            _cache["next_attempt_at"] = time.time() + delay
+            log.warning("[prices] Jupiter SOL price rate-limited "
+                        "(HTTP 429); backing off %.0fs — SOL "
+                        "tick stays stale-labeled, not guessed",
+                        delay)
+        return None, None
     except Exception:
         return None, None
+    guard.record_success()
     # Jupiter price v3 returns a flat {mint: {...}} map — no "data"
     # wrapper (verified live 2026-11-16: {"So11...": {"usdPrice": ...}}).
     # Accept the wrapped shape too, so either response parses.
@@ -78,6 +112,7 @@ def clear_sol_price_cache() -> None:
     _cache["at"] = 0.0
     _cache["price"] = None
     _cache["change_24h"] = None
+    _cache["next_attempt_at"] = 0.0
 
 
 def get_sol_price_usd(timeout: float = 10) -> float | None:
@@ -89,6 +124,13 @@ def get_sol_price_usd(timeout: float = 10) -> float | None:
     if _cache["price"] is not None \
             and now - _cache["at"] < _CACHE_TTL_SECONDS:
         return _cache["price"]
+    if now < _cache.get("next_attempt_at", 0.0) \
+            or not get_guard("jupiter").allow(now=now):
+        # Backing off / circuit open after a 429: do not hammer
+        # Jupiter. None, so callers label SOL stale ("no data")
+        # instead of converting at a guessed or stale-as-live
+        # rate. The guard allows one probe when cooldown ends.
+        return None
     price, change = _fetch_sol_price(timeout=timeout)
     _cache["at"] = now
     _cache["price"] = price

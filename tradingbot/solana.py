@@ -20,6 +20,9 @@ import os
 import time
 import urllib.request
 
+from .provider_guard import (get_guard, is_rate_limit_error,
+                             retry_after_seconds)
+
 log = logging.getLogger("tradingbot.solana")
 
 SYSTEM_PROGRAM = "11111111111111111111111111111111"
@@ -633,6 +636,17 @@ class SolanaRpcClient:
             try:
                 resp = self.http_post(url, payload)
             except Exception as exc:
+                # 429-aware (2026-12-13): a rate-limited Helius
+                # endpoint feeds the shared provider guard so the
+                # stream / pool lookups / batched reads back off
+                # instead of burning the exhausted quota. This
+                # call itself still fails over to the fallback —
+                # essential reads/writes are never blocked here.
+                if "helius" in url and is_rate_limit_error(exc):
+                    get_guard("helius").record_rate_limited(
+                        f"Helius RPC {method}: {exc}",
+                        retry_after=retry_after_seconds(
+                            getattr(exc, "headers", None)))
                 last_error = RpcError("rpc request failed")
                 last_error.__cause__ = exc
                 continue
@@ -646,6 +660,10 @@ class SolanaRpcClient:
                     detail = f"{err.get('code')} {err.get('message')}"
                 else:
                     detail = str(err)
+                if "helius" in url and \
+                        is_rate_limit_error(detail):
+                    get_guard("helius").record_rate_limited(
+                        f"Helius RPC {method}: {detail}")
                 last_error = RpcError(
                     f"rpc error response: {method}: {detail}"[:200])
                 if method == "sendTransaction":
@@ -654,6 +672,8 @@ class SolanaRpcClient:
                     log.warning("[rpc] %s error from primary (%s); "
                                 "trying fallback", method, detail)
                 continue
+            if "helius" in url:
+                get_guard("helius").record_success()
             return resp.get("result")
         raise last_error or RpcError("rpc request failed")
 

@@ -100,6 +100,7 @@ import time
 import websocket
 
 from .prices import get_sol_price_usd
+from .provider_guard import get_guard, is_rate_limit_error
 from .pumpfun import (bonding_curve_pda, curve_spot_price_sol,
                       parse_bonding_curve)
 from .solana import RpcError, base58_encode, rpc_client_for_config
@@ -220,7 +221,16 @@ SUBSCRIBE_CONFIRM_SECONDS = 10.0
 # of silent. The alarm only logs; it never restarts anything.
 STREAM_THREAD_STALL_SECONDS = 180.0
 # Reconnect backoff: start at 1s, double to a 60s cap, jittered so
-# a fleet of restarts does not hammer Helius in lockstep.
+# a fleet of restarts does not hammer Helius in lockstep. The
+# backoff resets ONLY after a connection actually confirms its
+# subscriptions — resetting after connect+backfill (the old code)
+# meant a 429'd account looped connect -> unconfirmed -> ~1s ->
+# reconnect forever (2026-12-13: attempt 4696, each attempt burning
+# more of the exhausted quota). Rate-limit failures additionally
+# feed the shared provider guard: after repeated 429/unconfirmed
+# cycles the circuit opens and reconnects + non-essential RPC
+# (pool lookups, batched curve reads) pause for a cooldown, then
+# one probe reconnect tests the water (see provider_guard.py).
 RECONNECT_BASE_SECONDS = 1.0
 RECONNECT_MAX_SECONDS = 60.0
 # How often the subscription set is re-derived (held + watched
@@ -913,6 +923,23 @@ class HeliusStream:
         # mint is dropped (a rotating candidate must not reset
         # its backoff by leaving and re-entering the set).
         self._pool_lookup_next_retry: dict = {}
+        # mint -> earliest epoch an unaddable mint (no live curve,
+        # no pool) may be re-checked at all. The pool scan was
+        # already backed off, but the curve check still ran every
+        # 30s refresh per unaddable mint — baseline quota burn for
+        # a coin that cannot be priced either way (2026-12-13
+        # audit). Same window as the pool lookup; the mint shows
+        # "no data" meanwhile, never a stale-as-live price.
+        self._unaddable_next_retry: dict = {}
+        # Shared Helius rate-limit guard (provider_guard.py): the
+        # RPC client records 429s into the same guard, so stream
+        # reconnects and backup chain reads back off on one clock
+        # instead of each retrying into the exhausted quota.
+        self._guard = get_guard("helius")
+        # True once the current connection confirms every
+        # subscription: only then may reconnect backoff reset.
+        self._connection_healthy = False
+        self._last_guard_log_at = 0.0
 
     # --- lifecycle ------------------------------------------------------
     @property
@@ -946,6 +973,7 @@ class HeliusStream:
             "last_slot": self._last_slot_number,
             "desired": self._last_desired_count,
             "unaddable": self._last_unaddable_count,
+            "provider_guard": self._guard.status(),
         }
 
     def _confirmed_curve_count(self) -> int:
@@ -1145,6 +1173,8 @@ class HeliusStream:
         unreadable curve is never subscribed — the pool is watched
         instead, or the coin has no price ("no data"). One REST
         read per new mint, on subscribe."""
+        if self._guard_blocks_rpc("curve check"):
+            return False
         try:
             curve_addr, _ = bonding_curve_pda(mint)
             client = self._rpc_client()
@@ -1184,10 +1214,13 @@ class HeliusStream:
             del self._pool_lookup_next_retry[m]
         current = set(self._subs) | set(self._pools)
         for mint in sorted(desired - current):
+            if self._unaddable_next_retry.get(mint, 0.0) > now:
+                continue
             if self._curve_is_live(mint):
                 curve_addr, _ = bonding_curve_pda(mint)
                 self._subs[mint] = curve_addr
                 self._pool_lookup_next_retry.pop(mint, None)
+                self._unaddable_next_retry.pop(mint, None)
                 if ws is not None:
                     try:
                         self._send_subscribe(ws, mint)
@@ -1199,14 +1232,22 @@ class HeliusStream:
                 # Pool lookup backed off: the last attempt failed
                 # (throttled RPC or no pool yet) — retry when the
                 # backoff expires instead of hammering the index.
-                # The cheap curve check above still ran; a coin
-                # that becomes addable is picked up on the retry.
+                self._unaddable_next_retry[mint] = \
+                    self._pool_lookup_next_retry[mint]
                 continue
             elif self._ensure_pool(mint, ws=ws):
                 self._pool_lookup_next_retry.pop(mint, None)
+                self._unaddable_next_retry.pop(mint, None)
             else:
                 self._pool_lookup_next_retry[mint] = (
                     now + POOL_LOOKUP_RETRY_SECONDS)
+                if self._guard.seconds_until_allow(now=now) <= 0:
+                    # Genuinely unaddable: back the whole check
+                    # off. When the guard blocked the reads, the
+                    # mint may be fine — retry as soon as the
+                    # circuit allows, not 5 minutes later.
+                    self._unaddable_next_retry[mint] = (
+                        now + POOL_LOOKUP_RETRY_SECONDS)
                 log.info("[helius-stream] %s has no live curve and "
                          "no discoverable pool — no price", mint)
         if self._desired_held_ok:
@@ -1266,6 +1307,8 @@ class HeliusStream:
         """Find a graduated mint's pool through Helius alone
         (see find_pool: Raydium first, then PumpSwap). None means
         "no data" for this coin — never a guessed pool."""
+        if self._guard_blocks_rpc("pool lookup"):
+            return None
         try:
             client = self._rpc_client()
         except Exception as exc:
@@ -1416,6 +1459,7 @@ class HeliusStream:
         self._vault_sub_id = {}
         self._mint_vault_sub_id = {}
         self._confirm_logged = False
+        self._connection_healthy = False
         self._slot_sub_req_id = None
         self._slot_sub_id = None
         for mint in sorted(self._subs):
@@ -1558,6 +1602,8 @@ class HeliusStream:
                     addrs.append(vault)
                     addr_kind[vault] = ("vault", mint)
         if not addrs:
+            return
+        if self._guard_blocks_rpc("batched curve read"):
             return
         try:
             client = self._rpc_client()
@@ -1702,12 +1748,51 @@ class HeliusStream:
                   self._last_unaddable_count)
         return True
 
+    def _guard_blocks_rpc(self, what: str) -> bool:
+        """True when the Helius circuit is open and non-essential
+        RPC (pool lookups, batched curve reads, curve checks)
+        must pause: those reads go through the same exhausted
+        quota and only keep it exhausted (2026-12-13 backup-read
+        429s). Logged throttled — visible, not silent, not spam.
+        Essential reads elsewhere are not gated here."""
+        wait = self._guard.seconds_until_allow(now=self._time())
+        if wait <= 0:
+            return False
+        now = self._time()
+        if now - self._last_guard_log_at >= 300.0:
+            self._last_guard_log_at = now
+            log.warning("[helius-stream] %s paused: Helius "
+                        "rate-limit circuit open, %.0fs of "
+                        "cooldown left (prices stay stale-labeled "
+                        "\u2014 no data, never stale-as-live)",
+                        what, wait)
+        return True
+
     def _run(self) -> None:
         backoff = RECONNECT_BASE_SECONDS
         while not self._stop.is_set():
             ws = None
+            guard_delay = 0.0
             try:
                 self._last_progress_at = self._time()
+                # Circuit-breaker gate: while Helius is
+                # rate-limiting us, reconnect attempts themselves
+                # burn quota. Pause for the cooldown (in bounded
+                # sleeps so stop stays responsive), then allow()
+                # admits exactly one probe reconnect.
+                wait = self._guard.seconds_until_allow(
+                    now=self._time())
+                if wait > 0:
+                    if self._time() - self._last_guard_log_at \
+                            >= 300.0:
+                        self._last_guard_log_at = self._time()
+                        log.warning(
+                            "[helius-stream] reconnect paused: "
+                            "Helius rate-limit circuit open, "
+                            "%.0fs of cooldown left", wait)
+                    self._sleep(min(wait, 30.0))
+                    continue
+                self._guard.allow(now=self._time())
                 self._connect_attempt += 1
                 log.info("[helius-stream] (re)connect attempt %d "
                          "(desired: %d curve + %d pool)",
@@ -1751,11 +1836,28 @@ class HeliusStream:
                 self._last_progress_at = self._time()
                 self._backfill()
                 self._last_progress_at = self._time()
-                backoff = RECONNECT_BASE_SECONDS
+                # NOTE: backoff deliberately NOT reset here. A
+                # socket that connects but never confirms its
+                # subscriptions (429/quota) used to reset the
+                # backoff every cycle and reconnect ~every 11s
+                # forever (attempt 4696 on 2026-12-13). It resets
+                # below, only after a healthy connection.
                 self._recv_loop(ws)
             except Exception as exc:
                 log.warning("[helius-stream] connection error: %s",
                             exc)
+                if is_rate_limit_error(exc):
+                    guard_delay = self._guard.record_rate_limited(
+                        "Helius stream: %s" % (exc,))
+                elif "subscriptions unconfirmed" in str(exc):
+                    # Connected but subscribed to nothing is the
+                    # 429/quota signature (Dec 11-13). Count it
+                    # toward the circuit; the doubling reconnect
+                    # backoff (no longer reset) spaces attempts
+                    # until the circuit opens and pauses them.
+                    self._guard.record_rate_limited(
+                        "Helius subscriptions unconfirmed "
+                        "(possible 429/quota): %s" % (exc,))
             finally:
                 self._ws = None
                 if ws is not None:
@@ -1763,9 +1865,21 @@ class HeliusStream:
                         ws.close()
                     except Exception:
                         pass
+            if self._connection_healthy:
+                backoff = RECONNECT_BASE_SECONDS
+                self._connection_healthy = False
             if self._stop.is_set():
                 break
             delay = backoff * (0.5 + random.random())
+            if guard_delay > delay and \
+                    self._guard.seconds_until_allow(
+                        now=self._time()) <= 0:
+                # Explicit 429 below the circuit threshold: honor
+                # the guard's exponential/Retry-After delay. When
+                # the circuit IS open, the gate at the top of the
+                # loop waits out the cooldown instead of stacking
+                # both waits.
+                delay = guard_delay
             self._sleep(delay)
             backoff = min(backoff * 2, RECONNECT_MAX_SECONDS)
 
@@ -1927,6 +2041,8 @@ class HeliusStream:
                 # "subscribed, quiet market" from "connected but
                 # subscribed to nothing".
                 self._confirm_logged = True
+                self._connection_healthy = True
+                self._guard.record_success()
                 log.info("[helius-stream] subscriptions confirmed "
                          "(%d curve + %d pool)",
                          self._confirmed_curve_count(),
@@ -1945,6 +2061,9 @@ class HeliusStream:
                 # subscribed-to-nothing until the 45s watchdog.
                 mint = pending[1]
                 self._subscribe_errors[mint] = str(err)
+                if is_rate_limit_error(err):
+                    self._guard.record_rate_limited(
+                        "Helius subscribe rejected: %s" % (err,))
                 log.warning("[helius-stream] subscribe rejected for "
                             "%s: %s", mint, err)
             elif msg.get("id") == self._slot_sub_req_id:
