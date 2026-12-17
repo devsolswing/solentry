@@ -124,6 +124,16 @@ h3 { font-size: 15px; margin: 14px 0 6px; }
 .account-popup-value { display: block; color: #fff; font-size: 17px; margin-top: 2px; overflow-wrap: anywhere; }
 .account-popup-foot { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 14px; padding-top: 14px; border-top: 1px solid rgba(255,179,0,.35); color: #ffd700; font-size: 12px; font-weight: 700; letter-spacing: 3px; white-space: nowrap; }
 .account-popup-foot svg { width: 18px; height: 18px; flex: 0 0 auto; }
+/* Login photo popup (James, 2026-12-15): full photo over the login
+   screen as soon as the page loads. The photo is the whole card —
+   object-fit: contain, never cropped — with the same gold-ring X
+   close button as the settings popups. Same [hidden] rule as the
+   other popups: display:flex beats the built-in [hidden] rule. */
+.login-popup { position: fixed; inset: 0; background: rgba(0,0,0,0.75); z-index: 50; display: flex; align-items: center; justify-content: center; padding: 16px; }
+.login-popup[hidden] { display: none; }
+.login-popup-card { position: relative; max-width: 92vw; }
+.login-popup-photo { display: block; max-width: 92vw; max-height: 88dvh; width: auto; height: auto; object-fit: contain; border: 2px solid #ffb300; border-radius: 24px; box-shadow: 0 0 24px rgba(255, 179, 0, .25); background: #fff; }
+.login-popup-close { position: absolute; top: 12px; right: 12px; width: 44px; height: 44px; border: 2px solid #ffb300; border-radius: 50%; background: #000; color: #ffd700; font-size: 20px; line-height: 1; cursor: pointer; display: flex; align-items: center; justify-content: center; padding: 0; z-index: 1; }
 /* Recovery Question popup (James, 2026-12-10): same card as the
    Account details popup, but with three editable fields. Save is
    a yellow circular button top-left, styled just like the X close

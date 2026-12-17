@@ -89,7 +89,37 @@
 </div>
 
 
+{# Login photo popup (James, 2026-12-15): shows as soon as the
+   login page loads, every load. The photo sits fully inside the
+   popup (object-fit: contain, never cropped); the X in the corner,
+   a tap on the dark overlay, or Escape closes it. #}
+<div class="login-popup" id="login-popup" role="dialog" aria-modal="true"
+     aria-label="We're not ready for public yet">
+  <div class="login-popup-card">
+    <button type="button" class="login-popup-close" id="login-popup-close"
+            aria-label="Close">&times;</button>
+    <img class="login-popup-photo"
+         src="{{ url_for('static', filename='login-popup-dogwifhat.jpg') }}"
+         alt="dogwifhat dog in a pink hat saying: We're not ready for public yet">
+  </div>
+</div>
+<noscript><style>.login-popup { display: none; }</style></noscript>
+
 <script nonce="{{ csp_nonce }}">
+(function () {
+  var popup = document.getElementById('login-popup');
+  var closeBtn = document.getElementById('login-popup-close');
+  function closePopup() { popup.hidden = true; }
+  closeBtn.addEventListener('click', closePopup);
+  popup.addEventListener('click', function (event) {
+    if (event.target === popup) { closePopup(); }
+  });
+  document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape' && !popup.hidden) { closePopup(); }
+  });
+  closeBtn.focus();
+})();
+
 (function () {
   var pw = document.getElementById('fox-password');
   var eye = document.getElementById('fox-eye');
