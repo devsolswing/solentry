@@ -1222,4 +1222,37 @@ body.app-shell.wallet-detail .wrap { padding: 2px 12px 72px; }
 .wallet-page #send-history p { margin: 2px 0; }
 .wallet-page .wallet-support-btn { padding: 6px 14px; font-size: 14px; margin-top: 0; }
 
+/* Page 13 full-screen size (2026-12-20, owner): page 13 looked
+   zoomed OUT next to Settings — the 2026-11-30 compact block
+   above shrank the balance window (40px fox, 18px amount) and
+   chart, and the content ended well above the bottom nav,
+   leaving dead space. Owner order: same size as the Settings
+   page, filling the whole screen like his zoomed-in photo.
+   Scoped to body.wallet-detail only, so Settings, Deposit and
+   every other page keep exactly the sizes they have. The
+   topbar and wrap padding return to the exact Settings values
+   (topbar 10px 14px; fit-screen wrap 4px 12px 84px), the
+   balance/chart return to their full base sizes (72px fox,
+   22px amount, 18px P&L figure — dvh clamps only shrink them
+   on short viewports so nothing clips), and the six option
+   rows — still the Settings rows verbatim for padding, icon
+   and text — stretch to fill the remaining height, so the
+   list ends at the bottom nav on any phone. Layout, buttons,
+   order and brand are unchanged; only sizes move. */
+body.app-shell.wallet-detail .topbar { padding: 10px 14px; }
+body.app-shell.wallet-detail .wrap { padding: 4px 12px 84px; }
+body.wallet-detail .wallet-page .wallet-back { font-size: 16px; }
+body.wallet-detail .wallet-page .card { padding: 10px 12px; margin: 8px 0; }
+body.wallet-detail .wallet-page .wallet-balance { padding: 12px 16px; margin: 0 0 10px; gap: 16px; }
+body.wallet-detail .wallet-page .wallet-balance img { width: clamp(48px, 7.5dvh, 72px); height: clamp(48px, 7.5dvh, 72px); }
+body.wallet-detail .wallet-page .wallet-balance-label { font-size: 13px; }
+body.wallet-detail .wallet-page .wallet-balance-amount { font-size: clamp(18px, 2.8dvh, 22px); }
+body.wallet-detail .wallet-page .wallet-pnl-chart { padding: 10px 12px; margin: 0 0 10px; }
+body.wallet-detail .wallet-page .wallet-pnl-chart h2 { font-size: 16px; margin: 0 0 4px; }
+body.wallet-detail .wallet-page .wallet-pnl-head { margin: 0 0 8px; }
+body.wallet-detail .wallet-page .wallet-pnl-figure { font-size: 18px; }
+body.wallet-detail .wallet-page .wallet-pnl-chart > p.muted.small { font-size: 12px; margin: 0; }
+body.wallet-detail .wallet-page .wallet-option-list { flex: 1 1 auto; min-height: 0; gap: 8px; margin: 0; }
+body.wallet-detail .wallet-page .wallet-option-row { flex: 1 1 0; min-height: 0; border: none; }
+
 /* ------------------------------------------------------------------ */

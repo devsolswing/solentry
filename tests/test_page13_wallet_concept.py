@@ -586,30 +586,32 @@ class TestPage13FitOneScreen(Page13Base):
     """
 
     # Static height budget, 360px wide phone, system-ui
-    # line-height ~1.2. The numbers below are the compact design
-    # values from the fit block at the end of style.css and the
-    # overlay height in routes.py — change the CSS and this test
-    # must change with it. Topbar 39px (compacted on this page
-    # only) + wrap padding 2px top + 72px bottom leaves 631px of
-    # content at a 744px viewport, 657px at 770px, 587px at 700px.
-    BUDGET_744 = 631
-    BUDGET_770 = 657
-    BUDGET_700 = 587
-    # Element heights (px). Chart SVG renders at phone width:
-    # inner width 316px x height 100 / viewBox width 640 = 49px.
-    # Rows are the Settings rows at full size: 5 x 52px rows
-    # (9px padding + 34px text block, icon 28px) + 4 x 8px gaps
-    # + 6px list margin = 298px. The Deposit card (143px), Send
-    # history card (59px) and Support button (29px) came off the
-    # page 2026-11-30 by the owner's order — the old total was
-    # 726px (95px OVER at 744px); the new total fits with 136px
-    # slack. The cards live on as their own pages.
+    # line-height ~1.2 (2026-12-20 full-screen size, owner:
+    # same size as Settings, filling the screen — the compact
+    # 2026-11-30 sizes looked zoomed out). Topbar is back to
+    # the Settings size (~51px) and wrap padding to the
+    # Settings fit-screen values (4px top + 84px bottom),
+    # leaving 605px of content at a 744px viewport, 631px at
+    # 770px, 561px at 700px. The six rows flex-fill whatever
+    # height remains, so the list always ends at the bottom
+    # nav; the fixed elements above them are budgeted here.
+    BUDGET_744 = 605
+    BUDGET_770 = 631
+    BUDGET_700 = 561
+    # Fixed element heights (px) at a 744px viewport. Chart SVG
+    # renders at phone width: inner width 316px x height 100 /
+    # viewBox width 640 = 49px. Rows are the Settings rows
+    # verbatim (52px natural height: 9px padding + 34px text
+    # block, icon 28px) stretched by flex: at 744px the list
+    # gets 605 - 252 = 353px, ~52px per row after 5 x 8px
+    # gaps — full Settings height, no dead space below.
     ELEMENTS = {
-        "back": 14,          # 12px font
-        "balance": 58,       # 40px fox + 12px padding + 6px margin
-        "chart": 125,        # 16 padding + 19 h2 + 22 head
-                             # + 49 svg + 13 caption + 6 margin
-        "rows": 298,         # 5 x 52px rows + 4 x 8px gaps + 6 margin
+        "back": 19,          # 16px font, Settings size
+        "balance": 90,       # 56px fox (7.5dvh) + 24px padding
+                             # + 10px margin
+        "chart": 143,        # 20 padding + 23 h2 + 30 head
+                             # + 49 svg + 14 caption + 10 margin
+                             # (less 3px overlap rounding)
     }
 
     def _seed(self, hours_ago, sol):
@@ -696,71 +698,62 @@ class TestPage13FitOneScreen(Page13Base):
             "color: #ffd700; display: flex; }",
         ):
             self.assertIn(rule, css, rule)
-        # Fit block: the ONLY row rules are the 8px gap and
-        # border: none — no size/padding/font overrides at all.
-        fit_start = css.index("/* Page 13 fit one screen")
+        # Full-screen block (2026-12-20, owner): page 13 is the
+        # same size as Settings and fills the screen. Every rule
+        # is scoped to body.wallet-detail so no other page
+        # moves; the rows keep Settings padding/icon/text
+        # verbatim and only stretch (flex) to fill the height.
+        fit_start = css.index("/* Page 13 full-screen size")
         fit = css[fit_start:]
-        self.assertIn(
-            ".wallet-page .wallet-option-list "
-            "{ gap: 8px; margin: 0 0 6px; }", fit)
-        self.assertIn(
-            ".wallet-page .wallet-option-row { border: none; }",
-            fit)
-        for gone in (
-            ".wallet-option-row { padding: 2px",
-            ".wallet-option-ico { width: 24px",
-            ".wallet-option-ico svg { width: 14px",
-            ".wallet-option-text b { font-size: 14px",
-            ".wallet-option-text small { font-size: 11px",
-            ".wallet-option-list { gap: 3px",
-        ):
-            self.assertNotIn(gone, fit, gone)
-        # No border, outline or ring on the rows anywhere in the
-        # fit block (the base 1px solid #000 is removed above).
-        self.assertNotIn("border: 1px solid", fit)
-        self.assertNotIn("outline", fit)
-        # The compact values that remain. (The fit block's
-        # .wallet-support-btn rule is now dead — the button was
-        # removed 2026-11-30 and no page uses it — left in the
-        # CSS, harmless, matching nothing; it is NOT asserted
-        # here because it no longer styles anything. The #deposit
-        # rules still apply on the new /wallet/deposit page,
-        # which keeps the same markup.)
         for rule in (
             "body.app-shell.wallet-detail .topbar "
-            "{ padding: 4px 10px; }",
+            "{ padding: 10px 14px; }",
             "body.app-shell.wallet-detail .wrap "
-            "{ padding: 2px 12px 72px; }",
-            ".wallet-page .wallet-balance img "
-            "{ width: 40px; height: 40px; }",
-            ".wallet-page .wallet-balance "
-            "{ padding: 6px 10px; margin: 0 0 6px; gap: 10px; }",
-            ".wallet-page #deposit .wallet-deposit-copy .addr "
-            "{ flex: 1 1 auto; min-width: 0; margin: 0; "
-            "padding: 4px 8px; font-size: 12px; }",
-            ".wallet-page #deposit .wallet-deposit-copy "
-            "{ display: flex;",
+            "{ padding: 4px 12px 84px; }",
+            "body.wallet-detail .wallet-page .wallet-back "
+            "{ font-size: 16px; }",
+            "body.wallet-detail .wallet-page .wallet-balance "
+            "{ padding: 12px 16px; margin: 0 0 10px; "
+            "gap: 16px; }",
+            "body.wallet-detail .wallet-page .wallet-balance img "
+            "{ width: clamp(48px, 7.5dvh, 72px); "
+            "height: clamp(48px, 7.5dvh, 72px); }",
+            "body.wallet-detail .wallet-page "
+            ".wallet-balance-amount "
+            "{ font-size: clamp(18px, 2.8dvh, 22px); }",
+            "body.wallet-detail .wallet-page .wallet-pnl-figure "
+            "{ font-size: 18px; }",
+            "body.wallet-detail .wallet-page .wallet-option-list "
+            "{ flex: 1 1 auto; min-height: 0; gap: 8px; "
+            "margin: 0; }",
+            "body.wallet-detail .wallet-page .wallet-option-row "
+            "{ flex: 1 1 0; min-height: 0; border: none; }",
         ):
-            self.assertIn(rule, css, rule)
+            self.assertIn(rule, fit, rule)
+        # No row size/padding/font overrides, no border/ring.
+        for gone in (
+            ".wallet-option-row { padding:",
+            ".wallet-option-ico { width: 24px",
+            ".wallet-option-text b { font-size:",
+            ".wallet-option-text small { font-size:",
+            "border: 1px solid",
+            "outline",
+        ):
+            self.assertNotIn(gone, fit, gone)
         routes_src = open("tradingbot/routes.py").read()
         self.assertIn("_candles, height=100,", routes_src)
         total = sum(self.ELEMENTS.values())
-        self.assertEqual(total, 495)
-        # Fits with real slack: 136px at 744px, 162px at 770px,
-        # 92px at 700px. Fits at a viewport of
-        # 495 + 39 (topbar) + 74 (wrap padding) = 608px.
-        self.assertLess(total, self.BUDGET_744)
-        self.assertEqual(self.BUDGET_744 - total, 136)
-        self.assertLess(total, self.BUDGET_770)
-        self.assertEqual(self.BUDGET_770 - total, 162)
+        self.assertEqual(total, 252)
+        # Rows flex-fill the rest: 353px of list at 744px
+        # (~52px/row, full Settings height), 379px at 770px.
+        self.assertEqual(self.BUDGET_744 - total, 353)
+        self.assertEqual(self.BUDGET_770 - total, 379)
         self.assertLess(total, self.BUDGET_700)
-        self.assertEqual(self.BUDGET_700 - total, 92)
-        self.assertEqual(total + 39 + 74, 608)
         # What this test CANNOT prove: the real rendered heights
         # (browser line-height, a wrapping topbar, flash messages
         # all add height). The phone check on James's Moto G Play
-        # (744-770px viewport) is the real proof — and by this
-        # budget the whole page fits there with room to spare.
+        # is the real proof — page 13 the same size as Settings,
+        # rows ending at the bottom nav, nothing clipped.
 
     def test_chart_svg_is_short(self):
         self._seed(23, 0.0200)
