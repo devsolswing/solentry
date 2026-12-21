@@ -4132,6 +4132,35 @@ def register_routes(app: Flask) -> None:
             flash(result.get("error") or "Package purchase failed.")
         return redirect(url_for("wallet"))
 
+    @app.route("/gate/convert-held", methods=["POST"])
+    @login_required
+    def gate_convert_held():
+        """Convert held $GATE to trade credits (James, 2026-12-20):
+        dropdown package 1/10/15/20/25/50 trades at exactly
+        10,000 $GATE per trade, sent to the dev wallet, credited
+        only after on-chain confirmation. Real mode only — paper
+        refuses plainly, never mixes. Idempotency key from the
+        popup form makes double-taps harmless."""
+        _csrf_check()
+        user = _current_user(app)
+        db = _db(app)
+        if _active_mode(db, user["id"]) != "devnet":
+            flash("Held $GATE conversion is real-mode only — switch "
+                  "to Real trading to convert. Nothing was sent.")
+            return redirect(url_for("wallet"))
+        result = gate_fuel_mod.convert_held_gate(
+            db, _cfg(app), user["id"],
+            request.form.get("trades"),
+            request.form.get("idempotency_key") or "",
+            _gate_price_usd(app), _sol_price_usd())
+        if result.get("ok"):
+            flash(f"Converted {result['coins_sent']:,} $GATE — "
+                  f"{result['trades_credited']} trades credited. "
+                  f"{result['trades_remaining']} trades left.")
+        else:
+            flash(result.get("error") or "Conversion failed.")
+        return redirect(url_for("wallet"))
+
     @app.route("/api/gate-fuel")
     @login_required
     def api_gate_fuel():
@@ -4162,6 +4191,7 @@ def register_routes(app: Flask) -> None:
           quote and is what the user pays."""
         user = _current_user(app)
         db = _db(app)
+        cfg = _cfg(app)
         bundle_id = (request.args.get("bundle") or "").strip()
         price_usd = _gate_price_usd(app)
         sol_price_usd = _sol_price_usd()
@@ -4182,10 +4212,36 @@ def register_routes(app: Flask) -> None:
                 best = min(available,
                            key=lambda p: p["sol_amount"] / p["trades"])
                 best["best_value"] = True
+            per_trade = gate_fuel_mod.sol_per_trade(
+                price_usd, sol_price_usd)
+            wallet = db.execute(
+                "SELECT pubkey FROM wallets WHERE user_id = ?",
+                (user["id"],)).fetchone()
+            balance = None
+            if wallet:
+                try:
+                    balance = gate_fuel_mod.read_held_gate_balance(
+                        SolanaRpcClient(cfg.rpc_url), wallet["pubkey"],
+                        gate_fuel_mod.gate_mint(cfg))
+                except Exception:
+                    balance = None
+            held = {
+                "gate_per_trade": gate_fuel_mod.GATE_PER_TRADE,
+                "balance_gate": (balance["whole"]
+                                 if balance is not None else None),
+                "sol_per_trade": per_trade,
+                "packages": [{
+                    "trades": t,
+                    "coins": t * gate_fuel_mod.GATE_PER_TRADE,
+                    "sol_cost": (per_trade * t
+                                 if per_trade is not None else None),
+                } for t in gate_fuel_mod.HELD_TRADE_PACKAGES],
+            }
             return jsonify({
                 "ok": True,
                 "prices": prices,
                 "sol_price_usd": sol_price_usd,
+                "held": held,
             })
         bundle = gate_fuel_mod.get_bundle(bundle_id)
         if bundle is None:

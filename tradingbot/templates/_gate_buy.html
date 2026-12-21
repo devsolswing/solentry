@@ -3,8 +3,10 @@
    and the app buys the $GATE on the bonding curve and sends it
    straight to the dev wallet — the trades are credited
    automatically once the transfer is confirmed safe on-chain.
-   A package is the ONLY way fuel is created; $GATE bought outside
-   the app can never become fuel. The quote refreshes live while
+   Held $GATE also converts (James, 2026-12-20): balance shown,
+   dropdown 1/10/15/20/25/50 trades at 10,000 $GATE per trade,
+   live SOL cost per trade self-updating with the quote poll.
+   The quote refreshes live while
    the popup is open; the buy button stays disabled until a fresh
    quote arrives. #}
 {% if gate_bundles %}
@@ -37,6 +39,23 @@
       <p class="gate-hint"><a href="{{ gate_pumpfun_url }}" target="_blank" rel="noopener">View $GATE on pump.fun ↗</a></p>
       <button class="btn big gate-buy-btn" type="submit" data-gate-buy-submit disabled>Buy $GATE</button>
     </form>
+    <hr class="gate-held-sep">
+    <h4 class="gate-held-title">Use $GATE you already hold</h4>
+    <p class="muted">10,000 $GATE = 1 trade. Pick a package — that $GATE goes to the dev wallet and your trades are credited once the transfer confirms on-chain.</p>
+    <p class="gate-held-balance">Your $GATE balance: <strong data-gate-held-balance>no data</strong></p>
+    <form method="post" action="{{ url_for('gate_convert_held') }}" class="gate-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="idempotency_key" value="" data-gate-held-key>
+      <label class="gate-held-label" for="gate-held-select">Trades package</label>
+      <select id="gate-held-select" name="trades" data-gate-held-select>
+        {% for t in [1, 10, 15, 20, 25, 50] %}
+        <option value="{{ t }}"{% if t == 20 %} selected{% endif %}>{{ t }} trades — {{ "{:,}".format(t * 10000) }} $GATE</option>
+        {% endfor %}
+      </select>
+      <p class="gate-held-cost" data-gate-held-cost>1 trade = no data SOL at current price</p>
+      <p class="gate-held-total" data-gate-held-total></p>
+      <button class="btn big gate-buy-btn" type="submit" data-gate-held-submit disabled>Send $GATE for trades</button>
+    </form>
   </div>
 </div>
 {% endif %}
@@ -62,9 +81,58 @@
     quoteTimer = setInterval(refreshQuotes, 4000);
   }
 
+  var heldBalance = popup.querySelector('[data-gate-held-balance]');
+  var heldSelect = popup.querySelector('[data-gate-held-select]');
+  var heldCost = popup.querySelector('[data-gate-held-cost]');
+  var heldTotal = popup.querySelector('[data-gate-held-total]');
+  var heldSubmit = popup.querySelector('[data-gate-held-submit]');
+  var heldKey = popup.querySelector('[data-gate-held-key]');
+  var heldData = null;
+  function newHeldKey() {
+    heldKey.value = 'held-' + Date.now() + '-' +
+      Math.random().toString(36).slice(2, 12);
+  }
+  newHeldKey();
+  function fmtSol(x) {
+    if (x == null) return 'no data';
+    return x >= 0.01 ? x.toFixed(4) : x.toFixed(6);
+  }
+  function renderHeld() {
+    if (!heldSelect) return;
+    var trades = parseInt(heldSelect.value, 10);
+    var coins = trades * 10000;
+    if (!heldData || heldData.sol_per_trade == null) {
+      heldBalance.textContent = heldData && heldData.balance_gate != null
+        ? Number(heldData.balance_gate).toLocaleString() + ' $GATE'
+        : 'no data';
+      heldCost.textContent = '1 trade = no data SOL at current price';
+      heldTotal.textContent = 'Live price unavailable — converting is blocked until the price returns.';
+      heldSubmit.disabled = true;
+      return;
+    }
+    heldBalance.textContent = heldData.balance_gate != null
+      ? Number(heldData.balance_gate).toLocaleString() + ' $GATE'
+      : 'no data';
+    heldCost.textContent = '1 trade = ' + fmtSol(heldData.sol_per_trade) +
+      ' SOL at current price';
+    heldTotal.textContent = trades + ' trades = ' +
+      coins.toLocaleString() + ' $GATE ≈ ' +
+      fmtSol(heldData.sol_per_trade * trades) + ' SOL';
+    heldSubmit.disabled = heldData.balance_gate == null ||
+      heldData.balance_gate < coins;
+    if (heldData.balance_gate != null && heldData.balance_gate < coins) {
+      heldTotal.textContent += ' — not enough $GATE held.';
+    }
+  }
+  if (heldSelect) heldSelect.addEventListener('change', function () {
+    newHeldKey(); renderHeld();
+  });
+
   function refreshQuotes() {
     if (popup.hidden) return;
     fetch(quoteUrl).then(function (r) { return r.json(); }).then(function (d) {
+      heldData = d.held || null;
+      renderHeld();
       if (!d.ok || !d.prices || !d.prices.length) {
         priceText.textContent = 'no data';
         priceNote.textContent = '';
@@ -92,6 +160,8 @@
       if (bestBundle) best.textContent = 'Best value: ' + bestBundle.label + ' for ' + bestBundle.trades + ' trades.';
       quoteBox.hidden = false;
     }).catch(function () {
+      heldData = null;
+      renderHeld();
       priceText.textContent = 'no data';
       submit.disabled = true;
       quoteBox.hidden = false;

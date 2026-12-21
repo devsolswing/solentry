@@ -5,9 +5,12 @@ held $GATE is never fuel now). One real trade — manual or silent-bot —
 costs 1 trade credit, bought as a $GATE package at live market price.
 Packages are bought ONLY in three sizes: 1M $GATE = 100 trades,
 5M $GATE = 550 trades (500 + 50 free), 10M $GATE = 1450 trades
-(1000 + 450 free). There are no custom amounts, and $GATE bought
-OUTSIDE the app can NEVER be fuel: the package balance starts at 0
-and grows only from packages bought inside the app.
+(1000 + 450 free). There are no custom amounts. UPDATE (James,
+2026-12-20): held $GATE CAN also buy credits via the dropdown
+conversion (1/10/15/20/25/50 trades at 10,000 $GATE per trade,
+sent to the dev wallet, credited after on-chain confirmation —
+see convert_held_gate). The package balance starts at 0 and grows
+only from in-app packages and held conversions.
 
 Purchase flow: the user taps Buy, GATEkeeper buys $GATE ON-CHAIN
 through the pump.fun program with the user's real-mode SOL while
@@ -293,6 +296,66 @@ def get_bundle(bundle_id: str | None) -> dict | None:
     if not bundle_id:
         return None
     return _BUNDLE_BY_ID.get(str(bundle_id))
+
+
+# Held-$GATE conversion (James, 2026-12-20 — NEW RULE reversing
+# never-fuel for this path): wallet $GATE converts at exactly
+# 10,000 $GATE = 1 trade credit, dropdown packages only.
+GATE_PER_TRADE = 10_000
+HELD_TRADE_PACKAGES = (1, 10, 15, 20, 25, 50)
+
+
+def held_package(trades) -> dict | None:
+    """One held-$GATE package by trade count, or None."""
+    try:
+        trades = int(trades)
+    except (TypeError, ValueError):
+        return None
+    if trades not in HELD_TRADE_PACKAGES:
+        return None
+    coins = trades * GATE_PER_TRADE
+    return {"id": f"held_{trades}", "coins": coins, "trades": trades,
+            "label": f"{coins:,} $GATE"}
+
+
+def sol_per_trade(price_usd_per_coin, sol_price_usd) -> float | None:
+    """Live SOL cost of one trade credit: 10,000 x $GATE price in
+    SOL. No buffer — this is the honest current-price cost shown
+    to the user. None when either price is missing (no data)."""
+    if price_usd_per_coin is None or sol_price_usd is None:
+        return None
+    try:
+        price, sol = float(price_usd_per_coin), float(sol_price_usd)
+    except (TypeError, ValueError):
+        return None
+    if price <= 0 or sol <= 0:
+        return None
+    return GATE_PER_TRADE * (price / sol)
+
+
+def read_held_gate_balance(rpc, wallet_pubkey: str, mint: str):
+    """Live on-chain $GATE balance of the app wallet (official mint
+    only): {"base_units", "decimals", "whole"} or None when the
+    chain cannot be read (caller shows "no data", never stale).
+    A missing token account with a readable mint is a true 0."""
+    if not is_valid_address(wallet_pubkey) or not is_valid_address(mint):
+        return None
+    try:
+        mint_info = rpc.get_account_info(mint)
+        if not mint_info:
+            return None
+        program = mint_info.get("owner") or token_send_mod.TOKEN_PROGRAM
+        ata = token_send_mod.find_associated_token_address(
+            wallet_pubkey, mint, program)
+        account = rpc.get_token_account(ata)
+    except Exception:
+        return None
+    if account is None:
+        return {"base_units": 0, "decimals": 6, "whole": 0}
+    base = int(account["amount"])
+    decimals = int(account["decimals"])
+    whole = base // (10 ** decimals)
+    return {"base_units": base, "decimals": decimals, "whole": whole}
 
 
 def quote_bundle_sol(price_usd_per_coin: float | None,
@@ -724,7 +787,8 @@ def consume_fuel(db: sqlite3.Connection, user_id: int,
 def credit_purchase(db: sqlite3.Connection, user_id: int, bundle: dict,
                     sol_spent: float, buy_signature: str | None,
                     send_signature: str,
-                    coins_sent: int | None = None) -> None:
+                    coins_sent: int | None = None,
+                    source: str = "package") -> None:
     """Credit a completed package purchase: the purchase row and the
     fuel grant, in one transaction — a purchase is never half
     credited. Called ONLY after the dev-wallet send is confirmed
@@ -739,10 +803,10 @@ def credit_purchase(db: sqlite3.Connection, user_id: int, bundle: dict,
     _ensure_fuel_row(db, user_id)
     db.execute(
         "INSERT INTO gate_fuel_purchases (user_id, bundle_id, coins, "
-        "trades, sol_spent, buy_signature, send_signature, status) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, 'completed')",
+        "trades, sol_spent, buy_signature, send_signature, status, "
+        "source) VALUES (?, ?, ?, ?, ?, ?, ?, 'completed', ?)",
         (user_id, bundle["id"], int(coins_sent), bundle["trades"],
-         float(sol_spent), buy_signature, send_signature))
+         float(sol_spent), buy_signature, send_signature, source))
     anchor_row = db.execute(
         "SELECT ledger_rowid_at_first_purchase FROM gate_fuel "
         "WHERE user_id = ?", (user_id,)).fetchone()
@@ -1242,3 +1306,136 @@ def buy_gate_bundle(db: sqlite3.Connection, cfg: Config, user_id: int,
             "buy_signature": buy_signature,
             "send_signature": send_sig,
             "sol_spent": sol_spent}
+
+
+def convert_held_gate(db: sqlite3.Connection, cfg: Config, user_id: int,
+                      trades, idempotency_key: str,
+                      price_usd_per_coin, sol_price_usd,
+                      rpc_client=None) -> dict:
+    """Convert held $GATE to trade credits (James, 2026-12-20):
+    exactly trades x 10,000 $GATE from the app wallet to the dev
+    wallet (env FEE_RECIPIENT_PUBKEY), credits ONLY after the send
+    confirms on-chain. Idempotent: the claim row keyed by the
+    client's idempotency key is taken BEFORE sending, so a
+    double-tap/retry can never double-send or double-credit.
+    Blocked plainly when the live price is unknown (no data) —
+    James wants the accurate SOL cost shown before confirming."""
+    package = held_package(trades)
+    if package is None:
+        return {"ok": False,
+                "error": "Pick 1, 10, 15, 20, 25 or 50 trades."}
+    key = (idempotency_key or "").strip()
+    if not key or len(key) > 128:
+        return {"ok": False, "error": "Missing confirmation key — "
+                                      "reopen the popup and try again."}
+    per_trade = sol_per_trade(price_usd_per_coin, sol_price_usd)
+    if per_trade is None:
+        return {"ok": False,
+                "error": "No live $GATE price right now (no data) — "
+                         "the SOL cost cannot be shown accurately, so "
+                         "converting is blocked. Nothing was sent."}
+    mint = gate_mint(cfg)
+    dev_wallet = (cfg.fee_recipient_pubkey or "").strip()
+    if not is_valid_address(mint) or not is_valid_address(dev_wallet):
+        return {"ok": False,
+                "error": "$GATE or the dev wallet is not configured "
+                         "yet. Nothing was sent."}
+    wallet = db.execute(
+        "SELECT pubkey FROM wallets WHERE user_id = ?",
+        (user_id,)).fetchone()
+    if not wallet:
+        return {"ok": False, "error": "No app wallet."}
+    wallet_pubkey = wallet["pubkey"]
+    # Claim first (idempotency): completed -> already credited;
+    # pending -> another tap is in flight; failed -> may re-claim.
+    existing = db.execute(
+        "SELECT * FROM gate_held_claims WHERE idempotency_key = ?",
+        (key,)).fetchone()
+    if existing is not None:
+        if int(existing["user_id"]) != int(user_id):
+            return {"ok": False, "error": "Invalid confirmation key."}
+        if existing["status"] == "completed":
+            fuel = get_fuel(db, user_id)
+            return {"ok": True, "already_credited": True,
+                    "trades_credited": int(existing["trades"]),
+                    "coins_sent": int(existing["coins"]),
+                    "trades_remaining": fuel["trades_remaining"],
+                    "send_signature": existing["send_signature"]}
+        if existing["status"] == "pending":
+            return {"ok": False,
+                    "error": "This conversion is already processing — "
+                             "wait for it to finish."}
+        db.execute(
+            "UPDATE gate_held_claims SET status='pending', error=NULL, "
+            "trades=?, coins=?, updated_at=datetime('now') "
+            "WHERE idempotency_key=?",
+            (package["trades"], package["coins"], key))
+        db.commit()
+    else:
+        try:
+            db.execute(
+                "INSERT INTO gate_held_claims (idempotency_key, user_id, "
+                "trades, coins, status) VALUES (?, ?, ?, ?, 'pending')",
+                (key, user_id, package["trades"], package["coins"]))
+            db.commit()
+        except sqlite3.IntegrityError:
+            db.rollback()
+            return {"ok": False,
+                    "error": "This conversion is already processing — "
+                             "wait for it to finish."}
+
+    def _fail(reason: str) -> dict:
+        db.execute(
+            "UPDATE gate_held_claims SET status='failed', error=?, "
+            "updated_at=datetime('now') WHERE idempotency_key=?",
+            (reason[:300], key))
+        db.commit()
+        _log_activity(
+            db, user_id, "gate_held_convert_failed",
+            f"Held $GATE conversion failed ({package['label']} for "
+            f"{package['trades']} trades): {reason} No credits granted.")
+        return {"ok": False, "error": reason}
+
+    rpc = rpc_client if rpc_client is not None \
+        else rpc_client_for_url(cfg, cfg.rpc_url)
+    balance = read_held_gate_balance(rpc, wallet_pubkey, mint)
+    if balance is None:
+        return _fail("Could not read your $GATE balance on-chain "
+                     "right now (no data) — try again. Nothing sent.")
+    base_units = package["coins"] * (10 ** balance["decimals"])
+    if balance["base_units"] < base_units:
+        return _fail(
+            f"Not enough $GATE: you hold {balance['whole']:,} $GATE "
+            f"and {package['trades']} trades needs "
+            f"{package['coins']:,} $GATE. Nothing was sent.")
+    get_support_id(db, user_id)
+    send_sig, send_error = send_bundle_to_dev_wallet(
+        db, cfg, user_id, wallet_pubkey, mint, dev_wallet,
+        base_units, rpc_client=rpc)
+    if send_sig is None:
+        return _fail(f"The $GATE send to the dev wallet failed: "
+                     f"{send_error} No trades were credited.")
+    # Confirmed on-chain: credit + complete the claim. The claim's
+    # UNIQUE send_signature is the second idempotency lock.
+    try:
+        credit_purchase(db, user_id, package,
+                        per_trade * package["trades"], None, send_sig,
+                        coins_sent=package["coins"], source="held")
+        db.execute(
+            "UPDATE gate_held_claims SET status='completed', "
+            "send_signature=?, updated_at=datetime('now') "
+            "WHERE idempotency_key=?", (send_sig, key))
+        db.commit()
+    except sqlite3.IntegrityError:
+        db.rollback()
+        _log_activity(
+            db, user_id, "gate_held_convert_duplicate",
+            "Held $GATE conversion send already credited — duplicate "
+            "credit refused.")
+    fuel = get_fuel(db, user_id)
+    return {"ok": True, "trades_credited": package["trades"],
+            "coins_sent": package["coins"],
+            "trades_remaining": fuel["trades_remaining"],
+            "send_signature": send_sig,
+            "sol_cost": per_trade * package["trades"],
+            "sol_per_trade": per_trade}

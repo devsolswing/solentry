@@ -664,6 +664,18 @@ CREATE TABLE IF NOT EXISTS gate_fuel_purchases (
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (user_id) REFERENCES users (id)
 );
+CREATE TABLE IF NOT EXISTS gate_held_claims (
+    idempotency_key TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    trades INTEGER NOT NULL,
+    coins INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    send_signature TEXT UNIQUE,
+    error TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (user_id) REFERENCES users (id)
+);
 CREATE TABLE IF NOT EXISTS gate_fuel_uses (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL,
