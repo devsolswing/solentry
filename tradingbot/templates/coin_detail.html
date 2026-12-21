@@ -8,6 +8,18 @@
 {% block content %}
 <div class="coin-detail">
   <p class="coin-detail-back"><a href="{{ url_for('dashboard') }}" aria-label="Back to Coins">←</a></p>
+  {% if coin.is_mint %}
+  {# Token address (James, 2026-12-20): at the top of the coin
+     detail page, fox above the official token address shown as
+     its first four characters only. Tapping the four characters
+     opens the Token Address popup below — the Recovery Question
+     card with the words changed. Official mint only: no mint, no
+     digits, never invented characters. #}
+  <button type="button" class="token-address-trigger" data-token-address-open aria-label="Show full token address">
+    <img src="{{ url_for('static', filename='fox-red-480.jpg') }}" alt="SolEntry fox" class="token-address-fox">
+    <span class="token-address-first4">{{ coin.coin_id[:4] }}</span>
+  </button>
+  {% endif %}
   <h1 class="coin-detail-title">{% if coin.image_url %}<img class="coin-img coin-title-img coin-detail-img" src="{{ coin.image_url }}" alt="{{ coin.name }} logo" loading="lazy">{% endif %}{% if coin.ticker %}<span class="coin-detail-ticker">{{ coin.ticker }}</span><span class="coin-detail-sparkle" aria-hidden="true">✦</span><span class="coin-detail-name muted">{{ coin.name }}</span>{% else %}{{ coin.name }}{% endif %}</h1>
   <p class="muted small coin-detail-mode">{{ mode_label }}</p>
   <p class="coin-detail-price-row"><span class="coin-detail-price" id="live-price" data-live-price="{{ coin.coin_id }}">{% if coin.price is not none %}${{ coin.price|usd_price }}{% else %}no data{% endif %}</span> <span class="coin-detail-usd">USD</span> <span class="coin-detail-mc">MC <strong>{{ market_cap_display }}</strong></span></p>
@@ -62,4 +74,57 @@
     <p><a class="btn ghost small" href="{{ url_for('wallet') }}">← Wallet</a> <a class="btn ghost small" href="{{ url_for('dashboard') }}">Coins</a> <a class="btn small" href="{{ url_for('coin_detail', coin_id=coin.coin_id, range=range_key) }}">↻ Refresh</a></p>
   </div>
 </div>
+{% if coin.is_mint %}
+{# Token Address popup (James, 2026-12-20): EXACTLY the Recovery
+   Question card — same .account-popup shell, gold-bordered dark
+   card, fox in gold ring, check circle top-left, X circle
+   top-right, labelled field rows with red-ring icons, SECURE •
+   PRIVATE • TRUSTED footer — words changed to token address
+   information. The whole official mint address is visible in the
+   field with a clear COPY button next to it (copy.js flips it to
+   "Copied!"). Opens ONLY from the four-character tap; check, X,
+   overlay tap, or Escape closes. #}
+<div id="token-address-popup" class="account-popup" hidden>
+  <div class="account-popup-card" role="dialog" aria-modal="true" aria-label="Token Address">
+    <button type="button" class="recovery-popup-save" data-token-address-close aria-label="Done">✓</button>
+    <button type="button" class="account-popup-close" data-token-address-close aria-label="Close">✕</button>
+    <img src="{{ url_for('static', filename='fox-red-480.jpg') }}" alt="SolEntry fox" class="account-popup-fox">
+    <p class="account-popup-name">Token Address</p>
+    <p class="account-popup-motto">Still on the $GATE?</p>
+    <div class="account-popup-divider" aria-hidden="true"></div>
+    <div class="account-popup-rows">
+      <div class="account-popup-row">
+        <span class="account-popup-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg></span>
+        <span class="account-popup-text"><span class="account-popup-label">Token</span><span class="account-popup-value">{% if coin.ticker %}{{ coin.ticker }} · {% endif %}{{ coin.name }}</span></span>
+      </div>
+      <div class="account-popup-row">
+        <span class="account-popup-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
+        <span class="account-popup-text"><label class="account-popup-label" for="token-address-full">Official address</label><span class="token-address-field-row"><input id="token-address-full" type="text" readonly value="{{ coin.coin_id }}"><button type="button" class="token-address-copy" data-copy="{{ coin.coin_id }}">COPY</button></span></span>
+      </div>
+    </div>
+    <div class="account-popup-foot">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
+      <span>SECURE &nbsp;•&nbsp; PRIVATE &nbsp;•&nbsp; TRUSTED</span>
+    </div>
+  </div>
+</div>
+<script nonce="{{ csp_nonce }}">
+(function () {
+  var popup = document.getElementById('token-address-popup');
+  if (!popup) return;
+  function openPopup(e) { if (e) e.preventDefault(); popup.hidden = false; }
+  function closePopup() { popup.hidden = true; }
+  document.querySelectorAll('[data-token-address-open]').forEach(function (el) {
+    el.addEventListener('click', openPopup);
+  });
+  document.querySelectorAll('[data-token-address-close]').forEach(function (el) {
+    el.addEventListener('click', closePopup);
+  });
+  popup.addEventListener('click', function (e) { if (e.target === popup) closePopup(); });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && !popup.hidden) closePopup();
+  });
+})();
+</script>
+{% endif %}
 {% endblock %}

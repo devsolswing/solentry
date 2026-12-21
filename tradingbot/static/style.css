@@ -146,6 +146,20 @@ h3 { font-size: 15px; margin: 14px 0 6px; }
 .recovery-popup-save { position: absolute; top: 12px; left: 12px; width: 44px; height: 44px; border: 2px solid #ffb300; border-radius: 50%; background: #000; color: #ffd700; font-size: 22px; line-height: 1; cursor: pointer; display: flex; align-items: center; justify-content: center; padding: 0; }
 .recovery-popup-save:active { background: #1a1a00; }
 #recovery-question-popup input[type=text], #recovery-question-popup input[type=password] { border-radius: 14px; }
+/* Token Address (James, 2026-12-20): coin detail page only. Fox
+   above the official address's first four characters at the top;
+   tapping opens the Recovery Question card (.account-popup shell)
+   with token words. The full address field gets the popup's 14px
+   corners; COPY sits next to it, solid gold like the photo's
+   buttons, and flips to "Copied!" via copy.js. */
+.token-address-trigger { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 4px auto 10px; background: none; border: none; cursor: pointer; padding: 4px 12px; }
+.token-address-fox { width: 64px; height: 64px; object-fit: cover; border-radius: 50%; border: 3px solid #ffb300; box-shadow: 0 0 14px rgba(255, 179, 0, .55); }
+.token-address-first4 { color: #ffd700; font-size: 20px; font-weight: 800; letter-spacing: 3px; }
+#token-address-popup input[type=text] { border-radius: 14px; }
+.token-address-field-row { display: flex; gap: 8px; align-items: stretch; margin-top: 4px; }
+.token-address-field-row input { flex: 1 1 auto; min-width: 0; }
+.token-address-copy { flex: 0 0 auto; background: #ffd700; color: #1a0505; border: 2px solid #ffcf3d; border-radius: 14px; padding: 0 16px; font-size: 15px; font-weight: 800; letter-spacing: 1px; cursor: pointer; box-shadow: 0 0 12px rgba(255, 215, 0, .35); }
+.token-address-copy:active { background: #ffcf3d; }
 /* Passkeys popup (James, 2026-12-10): same card as the other two
    popups, but the rows follow the photo — dark boxes with a thin
    gold border, a gold key icon (no device names are stored, so
