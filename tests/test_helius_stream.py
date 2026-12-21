@@ -512,6 +512,8 @@ class TestSubscriptionSet(unittest.TestCase):
 
 class TestReconnect(unittest.TestCase):
     def setUp(self):
+        from tradingbot.streaming import _clear_pool_lookup_cache
+        _clear_pool_lookup_cache()
         self.feed = LiveFeed()
         self.feed.ingest("SOL", SOL_PRICE, "jupiter")
         cfg = Config(env={"NETWORK": "mainnet",
@@ -600,6 +602,8 @@ class TestStreamReconnectFix(unittest.TestCase):
     watchdog cannot see."""
 
     def setUp(self):
+        from tradingbot.streaming import _clear_pool_lookup_cache
+        _clear_pool_lookup_cache()
         self.feed = LiveFeed()
         self.feed.ingest("SOL", SOL_PRICE, "jupiter")
         self.cfg = Config(env={"NETWORK": "mainnet",
@@ -1290,6 +1294,8 @@ class TestAccountDataWatchdog(unittest.TestCase):
     connection (reconnect + backfill + resubscribe)."""
 
     def setUp(self):
+        from tradingbot.streaming import _clear_pool_lookup_cache
+        _clear_pool_lookup_cache()
         self.feed = LiveFeed()
         self.feed.ingest("SOL", SOL_PRICE, "jupiter")
         self.cfg = Config(env={"NETWORK": "mainnet",
@@ -1515,6 +1521,8 @@ class TestPoolLookupBackoff(unittest.TestCase):
     backed off per mint; the cheap curve check still runs."""
 
     def setUp(self):
+        from tradingbot.streaming import _clear_pool_lookup_cache
+        _clear_pool_lookup_cache()
         self.feed = LiveFeed()
         self.clock = [1000000.0]
         cfg = Config(env={"NETWORK": "mainnet", "HELIUS_API_KEY": "k",
@@ -1665,6 +1673,125 @@ class TestPumpSwapV2Discovery(unittest.TestCase):
         rpc = V2FailingRpc()
         with self.assertRaises(PoolLookupError):
             find_pumpswap_pool(rpc, GATE_MAINNET)
+
+
+class TestFindPoolVenueFailure(unittest.TestCase):
+    """Dec 19 "no data on coins": find_pool tried Raydium first
+    and returned None on a Raydium lookup FAILURE without ever
+    trying PumpSwap — the venue graduations actually land on.
+    Raydium's v1 scan of a huge program is exactly the call
+    Helius rejects (-32600) / the fallback blocks (403), so one
+    venue's failure silently priced every graduated coin at
+    "no data". A venue failure must fall through to the other
+    venue, PumpSwap (the graduation venue) is tried first, and
+    a found pool is cached so the pull path does not re-run the
+    heavy scan (per-method 429) every cycle."""
+
+    def setUp(self):
+        from tradingbot.streaming import _clear_pool_lookup_cache
+        _clear_pool_lookup_cache()
+
+    def tearDown(self):
+        from tradingbot.streaming import _clear_pool_lookup_cache
+        _clear_pool_lookup_cache()
+
+    def _pumpswap_entry(self):
+        data = bytearray(301)
+        data[0:8] = bytes([241, 154, 109, 4, 17, 177, 109, 188])
+        from tradingbot.solana import base58_decode
+        from tradingbot.streaming import WSOL_MINT
+        data[43:75] = base58_decode(GATE_MAINNET)
+        data[75:107] = base58_decode(WSOL_MINT)
+        data[139:171] = base58_decode(
+            "11111111111111111111111111111112")
+        data[171:203] = base58_decode(
+            "11111111111111111111111111111113")
+        return {"pubkey": "pooladdr1111111111111111111111111111111",
+                "account": {"data": bytes(data), "lamports": 1000,
+                            "owner": "pump"}}
+
+    def _mint_infos(self, pubkeys):
+        def mint_data(decimals):
+            data = bytearray(82)
+            data[44] = decimals
+            return bytes(data)
+        return {p: {"data": mint_data(6 if p == GATE_MAINNET else 9),
+                    "lamports": 1, "executable": False,
+                    "owner": "token"} for p in pubkeys}
+
+    def test_raydium_failure_still_tries_pumpswap(self):
+        from tradingbot.solana import RpcError
+        from tradingbot.streaming import (
+            PUMPSWAP_AMM_PROGRAM, RAYDIUM_AMM_PROGRAM, find_pool)
+
+        class Rpc(FakeRpc):
+            def __init__(self, test):
+                super().__init__(curve_bytes=None)
+                self._test = test
+                self.order = []
+
+            def get_program_accounts(self, program_id,
+                                     filters=None):
+                self.order.append(program_id)
+                if program_id == RAYDIUM_AMM_PROGRAM:
+                    raise RpcError("rpc error response: "
+                                   "getProgramAccounts: -32600 "
+                                   "Too many accounts requested")
+                return [self._test._pumpswap_entry()]
+
+            def get_multiple_accounts(self, pubkeys):
+                return self._test._mint_infos(pubkeys)
+
+        rpc = Rpc(self)
+        pool = find_pool(rpc, GATE_MAINNET)
+        self.assertIsNotNone(
+            pool, "Raydium failure blocked PumpSwap discovery")
+        self.assertEqual(rpc.order[0], PUMPSWAP_AMM_PROGRAM,
+                         "PumpSwap (graduation venue) not first")
+
+    def test_pumpswap_failure_still_tries_raydium(self):
+        from tradingbot.solana import RpcError
+        from tradingbot.streaming import (
+            PUMPSWAP_AMM_PROGRAM, find_pool)
+
+        class Rpc(FakeRpc):
+            def get_program_accounts(self, program_id,
+                                     filters=None):
+                if program_id == PUMPSWAP_AMM_PROGRAM:
+                    raise RpcError("HTTP 429 rate limited")
+                return []
+
+        # Both venues fail/empty -> None, but Raydium was tried.
+        rpc = Rpc(curve_bytes=None)
+        self.assertIsNone(find_pool(rpc, GATE_MAINNET))
+
+    def test_found_pool_is_cached(self):
+        from tradingbot.streaming import find_pool
+
+        class Rpc(FakeRpc):
+            def __init__(self, test):
+                super().__init__(curve_bytes=None)
+                self._test = test
+                self.scans = 0
+
+            def get_program_accounts(self, program_id,
+                                     filters=None):
+                self.scans += 1
+                from tradingbot.streaming import (
+                    PUMPSWAP_AMM_PROGRAM)
+                if program_id == PUMPSWAP_AMM_PROGRAM:
+                    return [self._test._pumpswap_entry()]
+                return []
+
+            def get_multiple_accounts(self, pubkeys):
+                return self._test._mint_infos(pubkeys)
+
+        rpc = Rpc(self)
+        self.assertIsNotNone(find_pool(rpc, GATE_MAINNET))
+        scans = rpc.scans
+        self.assertIsNotNone(find_pool(rpc, GATE_MAINNET))
+        self.assertEqual(rpc.scans, scans,
+                         "found pool re-scanned instead of cached")
 
 
 class TestPullPathNegativeCache(unittest.TestCase):

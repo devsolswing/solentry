@@ -647,7 +647,13 @@ class SolanaRpcClient:
                         f"Helius RPC {method}: {exc}",
                         retry_after=retry_after_seconds(
                             getattr(exc, "headers", None)))
-                last_error = RpcError("rpc request failed")
+                # Keep the real cause in the message: a bare
+                # "rpc request failed" hid HTTP 403/429 blocks on
+                # the fallback endpoint (Dec 19 pool discovery
+                # failures logged with no reason at all).
+                last_error = RpcError(
+                    f"rpc request failed: {method}: "
+                    f"{type(exc).__name__}: {exc}"[:200])
                 last_error.__cause__ = exc
                 continue
             if not isinstance(resp, dict):

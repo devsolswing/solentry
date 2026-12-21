@@ -40,7 +40,7 @@ Design (stream what you hold, pull what you discover):
 - Graduated coins: a curve update that parses as complete moves
   the mint to its pool — the stream finds the pool through
   Helius alone (getProgramAccounts on the AMM program,
-  memcmp on the pool's baseMint; Raydium first, then PumpSwap),
+  memcmp on the pool's baseMint; PumpSwap first, then Raydium),
   subscribes to the pool's base +
   quote vaults, and prices from the vault balances. A graduated
   coin with no discoverable pool has no price ("no data").
@@ -396,24 +396,46 @@ class PoolLookupError(Exception):
     no pool and move on."""
 
 
+def _program_accounts(client, program_id: str, offset: int,
+                      mint: str) -> list:
+    """Memcmp-filtered program scan, getProgramAccountsV2 first
+    (Helius refuses v1 scans of programs this large: -32600 "Too
+    many accounts requested ... Please use getProgramAccountsV2
+    with pagination"), v1 only when the node answers -32601
+    (method not implemented). Raises whatever the RPC raised."""
+    filters = [{"memcmp": {"offset": offset, "bytes": mint}}]
+    v2 = getattr(client, "get_program_accounts_v2", None)
+    if v2 is None:
+        return client.get_program_accounts(program_id, filters)
+    try:
+        return v2(program_id, filters, limit=100)
+    except RpcError as exc:
+        if "-32601" not in str(exc):
+            raise
+        return client.get_program_accounts(program_id, filters)
+
+
 def find_raydium_pool(client, mint: str) -> dict | None:
     """A graduated mint's Raydium pool, through Helius alone:
-    getProgramAccounts on the AMM program with a memcmp filter on
-    the pool's baseMint. Returns {"pool", "base_vault",
-    "quote_vault", "base_decimals", "quote_decimals"}, or None when
-    no pool is found or the data does not parse. Raises
-    PoolLookupError when the RPC read itself fails. None means "no
-    data" for this coin — never a guessed pool.
+    getProgramAccountsV2 on the AMM program with a memcmp filter
+    on the pool's baseMint (v1 fallback only on -32601 — Helius
+    rejects the v1 scan of a program this large, and that
+    rejection used to block PumpSwap discovery entirely when
+    Raydium was tried first, Dec 19). Returns {"pool",
+    "base_vault", "quote_vault", "base_decimals",
+    "quote_decimals"}, or None when no pool is found or the data
+    does not parse. Raises PoolLookupError when the RPC read
+    itself fails. None means "no data" for this coin — never a
+    guessed pool.
     Takes the first pool quoted in wSOL (a pump.fun graduation
     creates one pool per mint); a mint with several pools prices
     from the first. The AMM v4 layout offsets are NOT verified
     against a live pool in this build — a wrong offset fails safe
     (no pool found, never a wrong price)."""
     try:
-        accounts = client.get_program_accounts(
-            RAYDIUM_AMM_PROGRAM,
-            [{"memcmp": {"offset": RAYDIUM_POOL_BASE_MINT_OFFSET,
-                         "bytes": mint}}])
+        accounts = _program_accounts(
+            client, RAYDIUM_AMM_PROGRAM,
+            RAYDIUM_POOL_BASE_MINT_OFFSET, mint)
     except Exception as exc:
         log.warning("[helius-stream] pool lookup failed for %s: %s",
                     mint, exc)
@@ -480,12 +502,22 @@ def _parse_pumpswap_pool_accounts(accounts, mint: str) -> dict | None:
 # check must read fresh at sell time.
 _POOL_LOOKUP_NEGATIVE: dict = {}
 _POOL_LOOKUP_NEGATIVE_LOCK = threading.Lock()
+# Positive cache: a found pool's vaults do not move, but the
+# pull path re-ran the heavy discovery scan for every graduated
+# mint on every cycle — the per-method getProgramAccountsV2 429
+# seen Dec 19 even with credits available. Cache a found pool
+# for an hour; vault balances are still read fresh every price,
+# so a drained pool prices as no-data, never stale. The
+# dead-coin check bypasses this too (venue finders directly).
+POOL_CACHE_TTL_SECONDS = 3600.0
+_POOL_CACHE: dict = {}  # mint -> (expires_at, pool)
 
 
 def _clear_pool_lookup_cache():
-    """Forget every negative pool lookup (tests only)."""
+    """Forget every cached pool lookup (tests only)."""
     with _POOL_LOOKUP_NEGATIVE_LOCK:
         _POOL_LOOKUP_NEGATIVE.clear()
+        _POOL_CACHE.clear()
 
 
 def find_pumpswap_pool(client, mint: str) -> dict | None:
@@ -509,29 +541,9 @@ def find_pumpswap_pool(client, mint: str) -> dict | None:
     Decimals come from the mint accounts (one batched read) —
     the PumpSwap pool account does not store them."""
     try:
-        v2 = getattr(client, "get_program_accounts_v2", None)
-        if v2 is not None:
-            try:
-                accounts = v2(
-                    PUMPSWAP_AMM_PROGRAM,
-                    [{"memcmp": {"offset":
-                                 PUMPSWAP_POOL_BASE_MINT_OFFSET,
-                                 "bytes": mint}}],
-                    limit=100)
-            except RpcError as exc:
-                if "-32601" not in str(exc):
-                    raise
-                accounts = client.get_program_accounts(
-                    PUMPSWAP_AMM_PROGRAM,
-                    [{"memcmp": {"offset":
-                                 PUMPSWAP_POOL_BASE_MINT_OFFSET,
-                                 "bytes": mint}}])
-        else:
-            accounts = client.get_program_accounts(
-                PUMPSWAP_AMM_PROGRAM,
-                [{"memcmp": {"offset":
-                             PUMPSWAP_POOL_BASE_MINT_OFFSET,
-                             "bytes": mint}}])
+        accounts = _program_accounts(
+            client, PUMPSWAP_AMM_PROGRAM,
+            PUMPSWAP_POOL_BASE_MINT_OFFSET, mint)
     except Exception as exc:
         log.warning("[helius-stream] pumpswap pool lookup failed "
                     "for %s: %s", mint, exc)
@@ -564,28 +576,38 @@ def find_pumpswap_pool(client, mint: str) -> dict | None:
 
 
 def find_pool(client, mint: str) -> dict | None:
-    """A graduated mint's pool, Raydium first then PumpSwap — the
+    """A graduated mint's pool, PumpSwap first then Raydium — the
     two venues a pump.fun graduation can land on (PumpSwap since
-    Mar 20, 2025; Raydium the legacy path). Returns the same
-    {"pool", "base_vault", "quote_vault", "base_decimals",
+    Mar 20, 2025, so it is where graduations actually are;
+    Raydium the legacy path). Returns the same {"pool",
+    "base_vault", "quote_vault", "base_decimals",
     "quote_decimals"} shape either way, or None when neither
     venue has a pool for the mint. A mint migrates to exactly one
-    venue, so the order only decides which is tried first. An RPC
-    failure on either venue also yields None here (the stream and
-    the price pull only need "no usable pool right now"); callers
-    that must tell failure apart from no-pool — the dead-coin
-    check — call the venue finders directly and catch
-    PoolLookupError."""
-    try:
-        pool = find_raydium_pool(client, mint)
-    except PoolLookupError:
-        return None
-    if pool is not None:
-        return pool
-    try:
-        return find_pumpswap_pool(client, mint)
-    except PoolLookupError:
-        return None
+    venue. A FAILURE on one venue falls through to the other —
+    it never returns None by itself (Dec 19: Raydium tried first,
+    its rejected v1 scan returned None before PumpSwap was ever
+    asked, and every graduated coin showed "no data" with quota
+    available). Each failure is logged by the venue finder.
+    Callers that must tell failure apart from no-pool — the
+    dead-coin check — call the venue finders directly and catch
+    PoolLookupError. A found pool is cached (POOL_CACHE_TTL)
+    so repeat pricing does not re-run the heavy scan."""
+    now = time.time()
+    with _POOL_LOOKUP_NEGATIVE_LOCK:
+        cached = _POOL_CACHE.get(mint)
+        if cached is not None and cached[0] > now:
+            return dict(cached[1])
+    for finder in (find_pumpswap_pool, find_raydium_pool):
+        try:
+            pool = finder(client, mint)
+        except PoolLookupError:
+            continue  # logged by the finder; try the other venue
+        if pool is not None:
+            with _POOL_LOOKUP_NEGATIVE_LOCK:
+                _POOL_CACHE[mint] = (
+                    now + POOL_CACHE_TTL_SECONDS, dict(pool))
+            return pool
+    return None
 
 
 def pool_price_sol(pool: dict, vault_amounts: dict) -> float | None:
@@ -757,13 +779,24 @@ def chain_dead_coin_reason(client, mint: str) -> str | None:
         # wrongly call a coin dead on a transient RPC failure
         # (Dec 9 fix: the two-venue fallback must not break the
         # fail-closed dead-coin check).
-        try:
-            pool = find_raydium_pool(client, mint)
-            if pool is None:
-                pool = find_pumpswap_pool(client, mint)
-        except PoolLookupError as exc:
-            log.warning("[helius-stream] dead-coin check: pool "
-                        "lookup failed for %s: %s", mint, exc)
+        # Both venues are tried even when one lookup FAILS: a
+        # failed Raydium scan must not hide a live PumpSwap pool
+        # (Dec 19). But if either venue failed and neither found
+        # a pool, the answer is unknown (None), never "no pool" —
+        # a transient failure must not call a coin dead.
+        pool = None
+        lookup_failed = False
+        for finder in (find_pumpswap_pool, find_raydium_pool):
+            try:
+                pool = finder(client, mint)
+            except PoolLookupError as exc:
+                lookup_failed = True
+                log.warning("[helius-stream] dead-coin check: pool "
+                            "lookup failed for %s: %s", mint, exc)
+                continue
+            if pool is not None:
+                break
+        if pool is None and lookup_failed:
             return None
         if pool is None:
             if base == "graduated":
@@ -1195,7 +1228,7 @@ class HeliusStream:
         """Re-derive the subscription set from held + watched
         mints. New mints get a curve check first; a mint whose
         curve is complete (graduated) gets its pool instead
-        (Raydium, then PumpSwap); a mint with neither has no price
+        (PumpSwap, then Raydium); a mint with neither has no price
         ("no data"). A failed pool lookup is backed off per mint
         (POOL_LOOKUP_RETRY_SECONDS) instead of re-scanning
         Helius's index every 30 s. Mints that are no longer held
@@ -1305,7 +1338,7 @@ class HeliusStream:
 
     def _find_pool(self, mint: str) -> dict | None:
         """Find a graduated mint's pool through Helius alone
-        (see find_pool: Raydium first, then PumpSwap). None means
+        (see find_pool: PumpSwap first, then Raydium). None means
         "no data" for this coin — never a guessed pool."""
         if self._guard_blocks_rpc("pool lookup"):
             return None
